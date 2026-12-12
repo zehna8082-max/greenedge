@@ -11,15 +11,15 @@ EVENTS = []
 
 TUNNEL_URL = os.getenv(
     "PUBLIC_BASE_URL",
-    "https://turbo-remarks-unified-anime.trycloudflare.com",
+    "https://greenedge-1.onrender.com",
 ).rstrip("/")
+
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
 
 
 async def _keepalive_loop():
     interval_seconds = int(os.getenv("KEEPALIVE_INTERVAL_SECONDS", "840"))  # 14 min
-    target_url = os.getenv("SELF_PING_URL", "").strip()
-    if not target_url:
-        target_url = f"{TUNNEL_URL}/health"
+    target_url = os.getenv("SELF_PING_URL", "").strip() or f"{TUNNEL_URL}/health"
 
     async with httpx.AsyncClient(timeout=10.0) as client:
         while True:
@@ -52,6 +52,51 @@ class CalculoLucroRequest(BaseModel):
     frete_cheio: float = 0.0
     subsidio_frete_percentual: float = 50.0
     outros_custos: float = 0.0
+
+
+def _calcular_lucro_dict(dados: CalculoLucroRequest) -> dict:
+    comissao_ml = dados.preco_venda * (dados.taxa_ml_percentual / 100.0)
+    frete_liquido = dados.frete_cheio * (1.0 - (dados.subsidio_frete_percentual / 100.0))
+    lucro_liquido = (
+        dados.preco_venda
+        - dados.custo_produto
+        - comissao_ml
+        - frete_liquido
+        - dados.outros_custos
+    )
+    margem_percentual = (
+        (lucro_liquido / dados.preco_venda * 100.0) if dados.preco_venda > 0 else 0.0
+    )
+
+    return {
+        "preco_venda": round(dados.preco_venda, 2),
+        "custo_produto": round(dados.custo_produto, 2),
+        "comissao_ml": round(comissao_ml, 2),
+        "frete_cheio": round(dados.frete_cheio, 2),
+        "frete_com_subsidio": round(frete_liquido, 2),
+        "outros_custos": round(dados.outros_custos, 2),
+        "lucro_liquido": round(lucro_liquido, 2),
+        "margem_percentual": round(margem_percentual, 2),
+    }
+
+
+def _dre_resumo_dict() -> dict:
+    return {
+        "receita_bruta": 0.0,
+        "deducoes_taxas_frete": 0.0,
+        "cmv_custo_produtos": 0.0,
+        "resultado_liquido": 0.0,
+        "webhooks_recebidos": len(EVENTS),
+        "oauth_conectado": "last_auth_code" in TOKENS,
+    }
+
+
+async def _enviar_telegram(chat_id: int | str, texto: str):
+    if not TELEGRAM_BOT_TOKEN:
+        return
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        await client.post(url, json={"chat_id": chat_id, "text": texto})
 
 
 @app.get("/health", include_in_schema=False)
@@ -143,7 +188,7 @@ async def home():
         <h1>Green Edge</h1>
         <p>Servidor ativo e conectado:<br /><strong>{TUNNEL_URL}</strong></p>
         <a class="btn" href="/docs">Abrir /docs</a>
-        <div class="meta">Rotas: /health · /callback · /webhook · /api/calcular-lucro · /api/dre-resumo</div>
+        <div class="meta">Rotas: /health · /callback · /webhook · /telegram/webhook · /api/calcular-lucro · /api/dre-resumo</div>
       </div>
     </body>
     </html>
@@ -193,38 +238,93 @@ async def ml_webhook(request: Request):
 
 @app.post("/api/calcular-lucro")
 async def calcular_lucro(dados: CalculoLucroRequest):
-    comissao_ml = dados.preco_venda * (dados.taxa_ml_percentual / 100.0)
-    frete_liquido = dados.frete_cheio * (1.0 - (dados.subsidio_frete_percentual / 100.0))
-    lucro_liquido = (
-        dados.preco_venda
-        - dados.custo_produto
-        - comissao_ml
-        - frete_liquido
-        - dados.outros_custos
-    )
-    margem_percentual = (
-        (lucro_liquido / dados.preco_venda * 100.0) if dados.preco_venda > 0 else 0.0
-    )
-
-    return {
-        "preco_venda": round(dados.preco_venda, 2),
-        "custo_produto": round(dados.custo_produto, 2),
-        "comissao_ml": round(comissao_ml, 2),
-        "frete_cheio": round(dados.frete_cheio, 2),
-        "frete_com_subsidio": round(frete_liquido, 2),
-        "outros_custos": round(dados.outros_custos, 2),
-        "lucro_liquido": round(lucro_liquido, 2),
-        "margem_percentual": round(margem_percentual, 2),
-    }
+    return _calcular_lucro_dict(dados)
 
 
 @app.get("/api/dre-resumo")
 async def dre_resumo():
-    return {
-        "receita_bruta": 0.0,
-        "deducoes_taxas_frete": 0.0,
-        "cmv_custo_produtos": 0.0,
-        "resultado_liquido": 0.0,
-        "webhooks_recebidos": len(EVENTS),
-        "oauth_conectado": "last_auth_code" in TOKENS,
-    }
+    return _dre_resumo_dict()
+
+
+@app.post("/telegram/webhook")
+async def telegram_webhook(request: Request):
+    data = await request.json()
+    message = data.get("message") or data.get("edited_message")
+    if not message:
+        return {"ok": True}
+
+    chat = message.get("chat") or {}
+    chat_id = chat.get("id")
+    texto = (message.get("text") or "").strip()
+
+    if not chat_id or not texto:
+        return {"ok": True}
+
+    if texto.startswith("/start"):
+        msg = (
+            "Green Edge ativo!\n\n"
+            "Comandos:\n"
+            "/lucro <venda> <custo> [frete_cheio] [outros]\n"
+            "Ex: /lucro 250 120 40 0\n\n"
+            "/dre - Ver resumo atual"
+        )
+        await _enviar_telegram(chat_id, msg)
+        return {"ok": True}
+
+    if texto.startswith("/dre"):
+        dre = _dre_resumo_dict()
+        msg = (
+            "Resumo DRE\n"
+            f"Receita bruta: R$ {dre['receita_bruta']:.2f}\n"
+            f"Deduções (taxas/frete): R$ {dre['deducoes_taxas_frete']:.2f}\n"
+            f"CMV: R$ {dre['cmv_custo_produtos']:.2f}\n"
+            f"Resultado líquido: R$ {dre['resultado_liquido']:.2f}\n"
+            f"Webhooks recebidos: {dre['webhooks_recebidos']}\n"
+            f"OAuth ML conectado: {'Sim' if dre['oauth_conectado'] else 'Não'}"
+        )
+        await _enviar_telegram(chat_id, msg)
+        return {"ok": True}
+
+    if texto.startswith("/lucro"):
+        partes = texto.split()
+        if len(partes) < 3:
+            await _enviar_telegram(
+                chat_id,
+                "Use assim: /lucro <venda> <custo> [frete_cheio] [outros]\nEx: /lucro 250 120 40",
+            )
+            return {"ok": True}
+
+        try:
+            venda = float(partes[1].replace(",", "."))
+            custo = float(partes[2].replace(",", "."))
+            frete = float(partes[3].replace(",", ".")) if len(partes) >= 4 else 0.0
+            outros = float(partes[4].replace(",", ".")) if len(partes) >= 5 else 0.0
+        except ValueError:
+            await _enviar_telegram(
+                chat_id,
+                "Valores inválidos. Use números, ex: /lucro 250 120 40",
+            )
+            return {"ok": True}
+
+        res = _calcular_lucro_dict(
+            CalculoLucroRequest(
+                preco_venda=venda,
+                custo_produto=custo,
+                frete_cheio=frete,
+                outros_custos=outros,
+            )
+        )
+        msg = (
+            "Simulação de Lucro\n"
+            f"Venda: R$ {res['preco_venda']:.2f}\n"
+            f"Custo: R$ {res['custo_produto']:.2f}\n"
+            f"Taxa ML (16,5%): R$ {res['comissao_ml']:.2f}\n"
+            f"Frete (50% subsídio): R$ {res['frete_com_subsidio']:.2f} (cheio R$ {res['frete_cheio']:.2f})\n"
+            f"Outros: R$ {res['outros_custos']:.2f}\n"
+            f"Lucro líquido: R$ {res['lucro_liquido']:.2f} ({res['margem_percentual']:.1f}%)"
+        )
+        await _enviar_telegram(chat_id, msg)
+        return {"ok": True}
+
+    await _enviar_telegram(chat_id, "Comando não reconhecido. Digite /start para ver os comandos.")
+    return {"ok": True}
