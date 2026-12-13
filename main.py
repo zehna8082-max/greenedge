@@ -1,6 +1,7 @@
 import asyncio
 import os
 import re
+import time
 from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI, Request
@@ -13,6 +14,57 @@ TOKENS = {}
 EVENTS = []
 IDS_PROCESSADOS: set[int] = set()
 INICIALIZADO_EM: float = 0.0
+
+# Configurações dinâmicas em memória (ajustáveis via comandos /faixa e /blacklist)
+CONFIG_FILTRO = {
+    "preco_min": 50.0,
+    "preco_max": 500.0,
+}
+
+BLACKLIST_TERMOS: set[str] = {
+    # Ar-condicionado
+    "ar condicionado",
+    "ar-condicionado",
+    "split inverter",
+    # Cremes, hidratantes e beleza
+    "creme",
+    "cremes",
+    "hidratante",
+    "hidratantes",
+    "loção",
+    "locao",
+    "sérum",
+    "serum",
+    "protetor solar",
+    "filtro solar",
+    "perfume",
+    "colônia",
+    "colonia",
+    "desodorante",
+    "sabonete",
+    "shampoo",
+    "condicionador",
+    "máscara capilar",
+    "mascara capilar",
+    "óleo capilar",
+    "oleo capilar",
+    "maquiagem",
+    "batom",
+    "base líquida",
+    "base liquida",
+    "rímel",
+    "rimel",
+    "máscara de cílios",
+    "mascara de cilios",
+    "blush",
+    "corretivo",
+    "pó compacto",
+    "po compacto",
+    "cosmético",
+    "cosmetico",
+    "cosméticos",
+    "cosmeticos",
+}
 
 TUNNEL_URL = os.getenv(
     "PUBLIC_BASE_URL",
@@ -29,80 +81,63 @@ TG_API_HASH = os.getenv("TG_API_HASH", "").strip()
 TG_SESSION_STRING = os.getenv("TG_SESSION_STRING", "").strip()
 TG_CANAL_ALVO = os.getenv("TG_CANAL_ALVO", "").strip()
 
+# Categorias e subcategorias oficiais Mercado Livre Brasil (tarifa Clássico)
 CATEGORIAS_ML = {
+    "Eletrônicos, Áudio e Vídeo > Televisores": {
+        "classico_pct": 11.5,
+        "frete_padrao_calc": 25.00,
+    },
+    "Eletrônicos, Áudio e Vídeo": {
+        "classico_pct": 12.0,
+        "frete_padrao_calc": 18.50,
+    },
     "Eletrodomésticos > Pequenos Eletrodomésticos": {
         "classico_pct": 12.0,
-        "peso_tipico": "1 a 3 kg",
-        "frete_abaixo_79": "R$ 6,15 a R$ 13,50",
-        "frete_acima_79": "R$ 14,75 a R$ 27,05",
         "frete_padrao_calc": 20.50,
     },
     "Casa, Móveis e Decoração": {
         "classico_pct": 12.0,
-        "peso_tipico": "0,5 a 2 kg (ou > 9 kg se grande)",
-        "frete_abaixo_79": "R$ 6,05 a R$ 14,45",
-        "frete_acima_79": "R$ 14,00 a R$ 25,55",
         "frete_padrao_calc": 19.00,
     },
     "Celulares e Telefones": {
         "classico_pct": 11.5,
-        "peso_tipico": "até 0,5 kg",
-        "frete_abaixo_79": "R$ 5,65 a R$ 11,50",
-        "frete_acima_79": "R$ 12,95 a R$ 23,25",
         "frete_padrao_calc": 17.50,
-    },
-    "Eletrônicos, Áudio e Vídeo": {
-        "classico_pct": 12.0,
-        "peso_tipico": "0,3 a 1 kg",
-        "frete_abaixo_79": "R$ 5,95 a R$ 12,20",
-        "frete_acima_79": "R$ 13,85 a R$ 24,45",
-        "frete_padrao_calc": 18.50,
     },
     "Informática": {
         "classico_pct": 11.5,
-        "peso_tipico": "0,3 a 1,5 kg",
-        "frete_abaixo_79": "R$ 5,95 a R$ 12,50",
-        "frete_acima_79": "R$ 13,85 a R$ 25,45",
         "frete_padrao_calc": 19.00,
     },
     "Ferramentas": {
         "classico_pct": 12.0,
-        "peso_tipico": "1 a 4 kg (ou > 9 kg se pesado)",
-        "frete_abaixo_79": "R$ 6,15 a R$ 14,45",
-        "frete_acima_79": "R$ 14,75 a R$ 29,25",
         "frete_padrao_calc": 22.50,
     },
     "Games": {
         "classico_pct": 12.0,
-        "peso_tipico": "0,3 a 1 kg",
-        "frete_abaixo_79": "R$ 5,65 a R$ 12,20",
-        "frete_acima_79": "R$ 12,95 a R$ 24,45",
         "frete_padrao_calc": 18.00,
     },
     "Beleza e Cuidado Pessoal": {
         "classico_pct": 13.0,
-        "peso_tipico": "até 0,5 kg",
-        "frete_abaixo_79": "R$ 5,65 a R$ 11,50",
-        "frete_acima_79": "R$ 12,95 a R$ 23,25",
         "frete_padrao_calc": 17.50,
     },
     "Esportes e Fitness": {
         "classico_pct": 12.5,
-        "peso_tipico": "0,5 a 2 kg (ou > 9 kg)",
-        "frete_abaixo_79": "R$ 6,05 a R$ 14,45",
-        "frete_acima_79": "R$ 14,00 a R$ 25,55",
         "frete_padrao_calc": 19.50,
     },
     "Categoria a confirmar no catálogo ML": {
         "classico_pct": 12.0,
-        "peso_tipico": "depende do item",
-        "frete_abaixo_79": "R$ 5,65 a R$ 14,45",
-        "frete_acima_79": "R$ 12,95 a R$ 29,25",
         "frete_padrao_calc": 20.00,
     },
 }
 
 PALAVRAS_CATEGORIA_ML = {
+    "Eletrônicos, Áudio e Vídeo > Televisores": [
+        "smart tv", "televisor", "televisão", "tv led", "tv qled", "tv oled", "tv 4k", "tv",
+    ],
+    "Eletrônicos, Áudio e Vídeo": [
+        "tv stick", "fire tv", "chromecast", "fone", "headphone", "earbuds",
+        "caixa de som", "soundbar", "jbl", "projetor", "câmera", "camera",
+        "alexa", "echo dot",
+    ],
     "Eletrodomésticos > Pequenos Eletrodomésticos": [
         "aspirador", "fritadeira", "air fryer", "airfryer", "liquidificador",
         "cafeteira", "batedeira", "sanduicheira", "mixer", "purificador",
@@ -116,11 +151,6 @@ PALAVRAS_CATEGORIA_ML = {
     "Celulares e Telefones": [
         "smartphone", "celular", "iphone", "galaxy", "redmi", "poco",
         "motorola", "carregador", "power bank", "smartwatch", "relógio inteligente",
-    ],
-    "Eletrônicos, Áudio e Vídeo": [
-        "tv", "smart tv", "tv stick", "fire tv", "chromecast", "fone",
-        "headphone", "earbuds", "caixa de som", "soundbar", "jbl",
-        "projetor", "câmera", "camera", "alexa", "echo dot",
     ],
     "Informática": [
         "notebook", "monitor", "teclado", "mouse", "headset", "ssd",
@@ -137,8 +167,7 @@ PALAVRAS_CATEGORIA_ML = {
         "controle", "dualsense", "joystick", "console",
     ],
     "Beleza e Cuidado Pessoal": [
-        "secador", "chapinha", "prancha", "barbeador", "aparador",
-        "perfume", "escova secadora", "escova elétrica", "massageador",
+        "barbeador", "aparador", "massageador",
     ],
     "Esportes e Fitness": [
         "bicicleta", "haltere", "esteira", "suplemento", "whey", "creatina",
@@ -180,11 +209,21 @@ def _regra_por_categoria(categoria: str) -> dict:
 
 def _detectar_categoria(texto: str) -> str:
     baixo = texto.lower()
+    if re.search(r"\b(tv stick|fire tv|chromecast)\b", baixo):
+        return "Eletrônicos, Áudio e Vídeo"
     for categoria, palavras in PALAVRAS_CATEGORIA_ML.items():
         for palavra in palavras:
             if re.search(rf"\b{re.escape(palavra)}\b", baixo):
                 return categoria
     return "Categoria a confirmar no catálogo ML"
+
+
+def _verificar_blacklist(texto: str) -> str | None:
+    baixo = texto.lower()
+    for termo in sorted(BLACKLIST_TERMOS, key=len, reverse=True):
+        if re.search(rf"\b{re.escape(termo)}\b", baixo):
+            return termo
+    return None
 
 
 def _extrair_preco_brl(texto: str) -> float | None:
@@ -232,7 +271,6 @@ def _calcular_lucro_dict(dados: CalculoLucroRequest) -> dict:
     )
 
     return {
-        "tipo_anuncio": "Clássico",
         "categoria": dados.categoria,
         "preco_venda": round(dados.preco_venda, 2),
         "custo_produto": round(dados.custo_produto, 2),
@@ -246,14 +284,25 @@ def _calcular_lucro_dict(dados: CalculoLucroRequest) -> dict:
 
 
 def _analisar_texto_dict(dados: AnaliseTextoOfertaRequest) -> dict:
-    preco_compra = _extrair_preco_brl(dados.texto)
-    if preco_compra is None:
-        return {"aprovada": False, "motivo": "Não foi possível extrair preço após ✅ nem em R$."}
-
-    if not (50.0 < preco_compra < 500.0):
+    termo_bloqueado = _verificar_blacklist(dados.texto)
+    if termo_bloqueado:
         return {
             "aprovada": False,
-            "motivo": f"Preço R$ {preco_compra:.2f} fora da faixa (> 50 e < 500).",
+            "motivo": f"Bloqueado pela blacklist ({termo_bloqueado}).",
+            "blacklist": termo_bloqueado,
+        }
+
+    preco_compra = _extrair_preco_brl(dados.texto)
+    if preco_compra is None:
+        return {"aprovada": False, "motivo": "Não foi possível extrair preço."}
+
+    p_min = CONFIG_FILTRO["preco_min"]
+    p_max = CONFIG_FILTRO["preco_max"]
+
+    if not (p_min < preco_compra < p_max):
+        return {
+            "aprovada": False,
+            "motivo": f"Preço R$ {preco_compra:.2f} fora da faixa (> {p_min:.2f} e < {p_max:.2f}).",
             "preco_detectado": round(preco_compra, 2),
         }
 
@@ -261,15 +310,10 @@ def _analisar_texto_dict(dados: AnaliseTextoOfertaRequest) -> dict:
     regra = _regra_por_categoria(categoria)
     return {
         "aprovada": True,
-        "filtro": "50 < preco < 500",
         "oferta": {
-            "tipo_anuncio": "Clássico",
             "categoria": categoria,
             "preco_compra": round(preco_compra, 2),
             "classico_pct": regra["classico_pct"],
-            "peso_tipico": regra["peso_tipico"],
-            "frete_abaixo_79": regra["frete_abaixo_79"],
-            "frete_acima_79": regra["frete_acima_79"],
             "preco_venda_ml": None,
             "lucro_liquido": None,
         },
@@ -288,14 +332,21 @@ async def _buscar_ofertas_filtradas() -> list[dict]:
             elif isinstance(payload, dict) and isinstance(payload.get("items"), list):
                 itens = payload["items"]
 
+    p_min = CONFIG_FILTRO["preco_min"]
+    p_max = CONFIG_FILTRO["preco_max"]
+
     filtradas = []
     for item in itens:
+        titulo = str(item.get("titulo", "Oferta sem título"))
+        if _verificar_blacklist(titulo):
+            continue
+
         try:
             preco = float(item.get("preco", 0))
         except (TypeError, ValueError):
             continue
 
-        if 50.0 < preco < 500.0:
+        if p_min < preco < p_max:
             categoria = str(item.get("categoria", "Categoria a confirmar no catálogo ML"))
             regra = _regra_por_categoria(categoria)
             custo = float(item.get("custo", 0))
@@ -312,7 +363,7 @@ async def _buscar_ofertas_filtradas() -> list[dict]:
                 )
             )
             filtradas.append({
-                "titulo": str(item.get("titulo", "Oferta sem título")),
+                "titulo": titulo,
                 **calc,
             })
 
@@ -364,14 +415,10 @@ async def _avaliar_e_notificar_texto(texto: str, msg_id: int | None = None):
     destino_alerta = TELEGRAM_NOTIFY_CHAT_ID or TELEGRAM_CHANNEL_ID
     if destino_alerta:
         resumo = (
-            "Oferta filtrada (> R$ 50 e < R$ 500)\n"
-            f"Categoria ML: {oferta['categoria']}\n"
-            f"Preço de compra (✅): R$ {oferta['preco_compra']:.2f}\n"
-            f"Anúncio: Clássico ({oferta['classico_pct']:.1f}%)\n"
-            f"Envio (subsídio rep. verde · {oferta['peso_tipico']}):\n"
-            f"  • < R$ 79: {oferta['frete_abaixo_79']}\n"
-            f"  • ≥ R$ 79: {oferta['frete_acima_79']} (acima de 9 kg: R$ 38,25 a R$ 107,85+)\n"
-            "Venda e lucro líq.: aguardando consulta no ML"
+            f"Categoria: {oferta['categoria']} ({oferta['classico_pct']:.1f}%)\n"
+            f"Compra: R$ {oferta['preco_compra']:.2f}\n"
+            "Envio: —\n"
+            "Venda / Lucro ML: aguardando consulta"
         )
         await _enviar_telegram(destino_alerta, resumo)
 
@@ -412,7 +459,6 @@ async def _userbot_loop():
             print(f"[USERBOT] Conectado e monitorando: {getattr(entidade, 'title', canal)}", flush=True)
             espera_reconexao = 10
 
-            # Marca mensagens antigas como já vistas para não repetir após reset
             async for mensagem in client.iter_messages(canal, limit=30):
                 if mensagem and mensagem.id is not None:
                     IDS_PROCESSADOS.add(mensagem.id)
@@ -450,9 +496,6 @@ async def _keepalive_loop():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global INICIALIZADO_EM
-    INICIALIZADO_EM = asyncio.get_running_loop().time()
-    # Usa timestamp real do sistema para comparar com event.date.timestamp()
-    import time
     INICIALIZADO_EM = time.time()
 
     tasks = []
@@ -595,7 +638,11 @@ async def calcular_lucro(dados: CalculoLucroRequest):
 @app.get("/api/ofertas")
 async def listar_ofertas():
     ofertas = await _buscar_ofertas_filtradas()
-    return {"filtro": "50 < preco < 500", "total": len(ofertas), "ofertas": ofertas}
+    return {
+        "filtro": f"{CONFIG_FILTRO['preco_min']} < preco < {CONFIG_FILTRO['preco_max']}",
+        "total": len(ofertas),
+        "ofertas": ofertas,
+    }
 
 
 @app.post("/api/analisar-oferta-texto")
@@ -642,28 +689,105 @@ async def telegram_webhook(request: Request):
 
     if texto.startswith("/start"):
         msg = (
-            "Green Edge ativo (Clássico + rep. verde)!\n\n"
+            "Green Edge ativo!\n\n"
             "Comandos:\n"
-            "/ofertas - Puxa ofertas entre R$ 50 e R$ 500\n"
-            "/lucro <venda> <custo> [frete_vendedor]\n"
-            "Ex: /lucro 320 180 22\n\n"
+            f"/faixa <min> <max> - Ajusta faixa de aviso (atual: R$ {CONFIG_FILTRO['preco_min']:.2f} a R$ {CONFIG_FILTRO['preco_max']:.2f})\n"
+            "/blacklist - Ver termos bloqueados\n"
+            "/blacklist add <termo> - Bloquear produto/palavra\n"
+            "/blacklist del <termo> - Remover da blacklist\n"
+            "/ofertas - Lista ofertas filtradas\n"
+            "/lucro <venda> <custo> [frete] - Simula lucro\n"
             "/dre - Ver resumo atual"
         )
         await _enviar_telegram(destino, msg)
         return {"ok": True}
 
+    if texto.startswith("/faixa"):
+        partes = texto.split()
+        if len(partes) == 1:
+            await _enviar_telegram(
+                destino,
+                f"Faixa atual de aviso: acima de R$ {CONFIG_FILTRO['preco_min']:.2f} e abaixo de R$ {CONFIG_FILTRO['preco_max']:.2f}\n"
+                "Para alterar: /faixa <min> <max> (ex: /faixa 80 600)",
+            )
+            return {"ok": True}
+
+        if len(partes) < 3:
+            await _enviar_telegram(
+                destino,
+                "Use: /faixa <min> <max>\nEx: /faixa 80 600",
+            )
+            return {"ok": True}
+
+        try:
+            novo_min = float(partes[1].replace(",", "."))
+            novo_max = float(partes[2].replace(",", "."))
+        except ValueError:
+            await _enviar_telegram(destino, "Valores inválidos. Ex: /faixa 80 600")
+            return {"ok": True}
+
+        if novo_min < 0 or novo_max <= novo_min:
+            await _enviar_telegram(destino, "O valor máximo deve ser maior que o mínimo.")
+            return {"ok": True}
+
+        CONFIG_FILTRO["preco_min"] = novo_min
+        CONFIG_FILTRO["preco_max"] = novo_max
+        await _enviar_telegram(
+            destino,
+            f"Faixa atualizada: avisar ofertas acima de R$ {novo_min:.2f} e abaixo de R$ {novo_max:.2f}.",
+        )
+        return {"ok": True}
+
+    if texto.startswith("/blacklist"):
+        partes = texto.split(maxsplit=2)
+        if len(partes) == 1:
+            itens_ordenados = sorted(BLACKLIST_TERMOS)
+            lista_str = ", ".join(itens_ordenados) if itens_ordenados else "(vazia)"
+            await _enviar_telegram(
+                destino,
+                f"Blacklist atual ({len(itens_ordenados)} termos):\n{lista_str}\n\n"
+                "Adicionar: /blacklist add <termo>\n"
+                "Remover: /blacklist del <termo>",
+            )
+            return {"ok": True}
+
+        acao = partes[1].lower()
+        if len(partes) < 3 or not partes[2].strip():
+            await _enviar_telegram(
+                destino,
+                "Use:\n/blacklist add <termo>\n/blacklist del <termo>",
+            )
+            return {"ok": True}
+
+        termo = partes[2].strip().lower()
+        if acao in ("add", "adicionar", "+"):
+            BLACKLIST_TERMOS.add(termo)
+            await _enviar_telegram(destino, f"Adicionado à blacklist: '{termo}'")
+        elif acao in ("del", "remover", "rm", "-"):
+            if termo in BLACKLIST_TERMOS:
+                BLACKLIST_TERMOS.remove(termo)
+                await _enviar_telegram(destino, f"Removido da blacklist: '{termo}'")
+            else:
+                await _enviar_telegram(destino, f"Termo '{termo}' não estava na blacklist.")
+        else:
+            await _enviar_telegram(
+                destino,
+                "Ação inválida. Use /blacklist add <termo> ou /blacklist del <termo>.",
+            )
+        return {"ok": True}
+
     if texto.startswith("/ofertas"):
         ofertas = await _buscar_ofertas_filtradas()
         if not ofertas:
-            await _enviar_telegram(destino, "Nenhuma oferta encontrada entre R$ 50 e R$ 500.")
+            await _enviar_telegram(destino, "Nenhuma oferta encontrada.")
             return {"ok": True}
 
-        linhas = ["Ofertas filtradas (> R$ 50 e < R$ 500) · Clássico:"]
+        linhas = ["Ofertas:"]
         for item in ofertas:
             linhas.append(
                 f"\n• {item['titulo']} ({item['categoria']})\n"
                 f"  Venda: R$ {item['preco_venda']:.2f} | Custo: R$ {item['custo_produto']:.2f}\n"
-                f"  Clássico ({item['taxa_ml_percentual']:.1f}%): R$ {item['comissao_ml']:.2f} | "
+                f"  Comissão ({item['taxa_ml_percentual']:.1f}%): R$ {item['comissao_ml']:.2f} | "
                 f"Frete: R$ {item['frete_vendedor']:.2f}\n"
                 f"  Lucro líq.: R$ {item['lucro_liquido']:.2f} ({item['margem_percentual']:.1f}%)"
             )
@@ -689,7 +813,7 @@ async def telegram_webhook(request: Request):
         if len(partes) < 3:
             await _enviar_telegram(
                 destino,
-                "Use: /lucro <venda> <custo> [frete_vendedor]\nEx: /lucro 320 180 22",
+                "Use: /lucro <venda> <custo> [frete]\nEx: /lucro 320 180 22",
             )
             return {"ok": True}
 
@@ -712,10 +836,10 @@ async def telegram_webhook(request: Request):
             )
         )
         msg = (
-            f"Simulação Clássico ({res['categoria']})\n"
+            f"Simulação ({res['categoria']})\n"
             f"Venda: R$ {res['preco_venda']:.2f}\n"
             f"Custo: R$ {res['custo_produto']:.2f}\n"
-            f"Comissão Clássico ({res['taxa_ml_percentual']:.1f}%): R$ {res['comissao_ml']:.2f}\n"
+            f"Comissão ({res['taxa_ml_percentual']:.1f}%): R$ {res['comissao_ml']:.2f}\n"
             f"Frete: R$ {res['frete_vendedor']:.2f}\n"
             f"Lucro líquido: R$ {res['lucro_liquido']:.2f} ({res['margem_percentual']:.1f}%)"
         )
