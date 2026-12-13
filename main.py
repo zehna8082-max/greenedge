@@ -23,50 +23,142 @@ TELEGRAM_CHANNEL_ID = os.getenv("TELEGRAM_CHANNEL_ID", "").strip()
 TELEGRAM_NOTIFY_CHAT_ID = os.getenv("TELEGRAM_NOTIFY_CHAT_ID", "").strip()
 OFFERS_FEED_URL = os.getenv("OFFERS_FEED_URL", "").strip()
 
-# Conta secundária (leitura contínua via MTProto)
 TG_API_ID_RAW = os.getenv("TG_API_ID", "").strip()
 TG_API_HASH = os.getenv("TG_API_HASH", "").strip()
 TG_SESSION_STRING = os.getenv("TG_SESSION_STRING", "").strip()
 TG_CANAL_ALVO = os.getenv("TG_CANAL_ALVO", "").strip()
 
-REGRAS_PRODUTO = {
-    "eletronicos": {"taxa_ml": 16.5, "frete_cheio": 42.0, "custo_padrao_pct": 0.55},
-    "casa": {"taxa_ml": 16.5, "frete_cheio": 38.0, "custo_padrao_pct": 0.50},
-    "ferramentas": {"taxa_ml": 16.5, "frete_cheio": 46.0, "custo_padrao_pct": 0.55},
-    "geral": {"taxa_ml": 16.5, "frete_cheio": 35.0, "custo_padrao_pct": 0.50},
+# Categorias ML Brasil (2026) — Anúncio Clássico sempre + envio com desconto de reputação verde (até 50% embutido)
+CATEGORIAS_ML = {
+    "Eletrodomésticos > Pequenos Eletrodomésticos": {
+        "classico_pct": 12.0,
+        "peso_tipico": "1 a 3 kg",
+        "frete_abaixo_79": "R$ 6,15 a R$ 13,50",
+        "frete_acima_79": "R$ 14,75 a R$ 27,05",
+        "frete_padrao_calc": 20.50,
+    },
+    "Casa, Móveis e Decoração": {
+        "classico_pct": 12.0,
+        "peso_tipico": "0,5 a 2 kg (ou > 9 kg se móvel/grande)",
+        "frete_abaixo_79": "R$ 6,05 a R$ 14,45",
+        "frete_acima_79": "R$ 14,00 a R$ 25,55 (até R$ 70,95+ se > 9 kg)",
+        "frete_padrao_calc": 19.00,
+    },
+    "Celulares e Telefones": {
+        "classico_pct": 11.5,
+        "peso_tipico": "até 0,5 kg",
+        "frete_abaixo_79": "R$ 5,65 a R$ 11,50",
+        "frete_acima_79": "R$ 12,95 a R$ 23,25",
+        "frete_padrao_calc": 17.50,
+    },
+    "Eletrônicos, Áudio e Vídeo": {
+        "classico_pct": 12.0,
+        "peso_tipico": "0,3 a 1 kg",
+        "frete_abaixo_79": "R$ 5,95 a R$ 12,20",
+        "frete_acima_79": "R$ 13,85 a R$ 24,45",
+        "frete_padrao_calc": 18.50,
+    },
+    "Informática": {
+        "classico_pct": 11.5,
+        "peso_tipico": "0,3 a 1,5 kg",
+        "frete_abaixo_79": "R$ 5,95 a R$ 12,50",
+        "frete_acima_79": "R$ 13,85 a R$ 25,45",
+        "frete_padrao_calc": 19.00,
+    },
+    "Ferramentas": {
+        "classico_pct": 12.0,
+        "peso_tipico": "1 a 4 kg (ou > 9 kg se pesado)",
+        "frete_abaixo_79": "R$ 6,15 a R$ 14,45",
+        "frete_acima_79": "R$ 14,75 a R$ 29,25 (até R$ 70,95+ se > 9 kg)",
+        "frete_padrao_calc": 22.50,
+    },
+    "Games": {
+        "classico_pct": 12.0,
+        "peso_tipico": "0,3 a 1 kg",
+        "frete_abaixo_79": "R$ 5,65 a R$ 12,20",
+        "frete_acima_79": "R$ 12,95 a R$ 24,45",
+        "frete_padrao_calc": 18.00,
+    },
+    "Beleza e Cuidado Pessoal": {
+        "classico_pct": 13.0,
+        "peso_tipico": "até 0,5 kg",
+        "frete_abaixo_79": "R$ 5,65 a R$ 11,50",
+        "frete_acima_79": "R$ 12,95 a R$ 23,25",
+        "frete_padrao_calc": 17.50,
+    },
+    "Esportes e Fitness": {
+        "classico_pct": 12.5,
+        "peso_tipico": "0,5 a 2 kg (ou > 9 kg)",
+        "frete_abaixo_79": "R$ 6,05 a R$ 14,45",
+        "frete_acima_79": "R$ 14,00 a R$ 25,55 (até R$ 70,95+ se > 9 kg)",
+        "frete_padrao_calc": 19.50,
+    },
+    "Categoria a confirmar no catálogo ML": {
+        "classico_pct": 12.0,
+        "peso_tipico": "depende do item (peso real ou cubado)",
+        "frete_abaixo_79": "R$ 5,65 a R$ 14,45",
+        "frete_acima_79": "R$ 12,95 a R$ 70,95+ (acima de 9 kg conforme peso/preço)",
+        "frete_padrao_calc": 20.00,
+    },
 }
 
-PALAVRAS_CATEGORIA = {
-    "eletronicos": [
-        "tv", "smart tv", "tv stick", "celular", "fone", "caixa de som",
-        "monitor", "notebook", "camera", "câmera", "tablet", "roteador",
+PALAVRAS_CATEGORIA_ML = {
+    "Eletrodomésticos > Pequenos Eletrodomésticos": [
+        "aspirador", "fritadeira", "air fryer", "airfryer", "liquidificador",
+        "cafeteira", "batedeira", "sanduicheira", "mixer", "purificador",
+        "chaleira elétrica", "ferro de passar", "passadeira", "extrator",
     ],
-    "casa": [
-        "aspirador", "fritadeira", "air fryer", "liquidificador", "cafeteira",
-        "panela", "ventilador", "micro-ondas", "purificador", "chaleira",
+    "Casa, Móveis e Decoração": [
+        "panela", "frigideira", "jogo de jantar", "faqueiro", "travesseiro",
+        "lençol", "edredom", "toalha", "luminária", "cadeira", "mesa",
+        "organizador", "mop", "lixeira", "garrafa térmica",
     ],
-    "ferramentas": [
+    "Celulares e Telefones": [
+        "smartphone", "celular", "iphone", "galaxy", "redmi", "poco",
+        "motorola", "carregador", "power bank", "smartwatch", "relógio inteligente",
+    ],
+    "Eletrônicos, Áudio e Vídeo": [
+        "tv", "smart tv", "tv stick", "fire tv", "chromecast", "fone",
+        "headphone", "earbuds", "caixa de som", "soundbar", "jbl",
+        "projetor", "câmera", "camera", "alexa", "echo dot",
+    ],
+    "Informática": [
+        "notebook", "monitor", "teclado", "mouse", "headset", "ssd",
+        "hd externo", "placa de vídeo", "rtx", "processador", "memória ram",
+        "roteador", "impressora", "tablet", "ipad", "webcam",
+    ],
+    "Ferramentas": [
         "furadeira", "parafusadeira", "esmerilhadeira", "serra", "trena",
-        "martelete", "chave de impacto", "soprador", "multimetro", "multímetro",
+        "martelete", "chave de impacto", "soprador", "multímetro", "multimetro",
+        "jogo de ferramentas", "lixadeira", "nível a laser", "compressor",
+    ],
+    "Games": [
+        "playstation", "ps5", "ps4", "xbox", "nintendo", "switch",
+        "controle", "dualsense", "joystick", "console",
+    ],
+    "Beleza e Cuidado Pessoal": [
+        "secador", "chapinha", "prancha", "barbeador", "aparador",
+        "perfume", "escova secadora", "escova elétrica", "massageador",
+    ],
+    "Esportes e Fitness": [
+        "bicicleta", "haltere", "esteira", "suplemento", "whey", "creatina",
+        "garrafa esportiva", "tênis corrida", "mochila trilha", "barraca",
     ],
 }
 
 OFERTAS_EXEMPLO = [
-    {"titulo": "Mini Aspirador Portátil", "categoria": "casa", "preco": 89.90, "custo": 42.00, "frete_cheio": 34.00},
-    {"titulo": "TV Stick Full HD", "categoria": "eletronicos", "preco": 219.00, "custo": 125.00, "frete_cheio": 40.00},
-    {"titulo": "Esmerilhadeira Compacta", "categoria": "ferramentas", "preco": 349.00, "custo": 195.00, "frete_cheio": 48.00},
-    {"titulo": "Chaveiro Simples", "categoria": "geral", "preco": 24.90, "custo": 8.00, "frete_cheio": 25.00},
-    {"titulo": "Smart TV 50", "categoria": "eletronicos", "preco": 1899.00, "custo": 1350.00, "frete_cheio": 120.00},
+    {"titulo": "Aspirador Vertical Portátil", "categoria": "Eletrodomésticos > Pequenos Eletrodomésticos", "preco": 219.90, "custo": 129.00},
+    {"titulo": "TV Stick Full HD", "categoria": "Eletrônicos, Áudio e Vídeo", "preco": 249.00, "custo": 145.00},
+    {"titulo": "Esmerilhadeira Compacta", "categoria": "Ferramentas", "preco": 349.00, "custo": 210.00},
 ]
 
 
 class CalculoLucroRequest(BaseModel):
     preco_venda: float
     custo_produto: float
-    categoria: str = "geral"
+    categoria: str = "Categoria a confirmar no catálogo ML"
     taxa_ml_percentual: float | None = None
-    frete_cheio: float | None = None
-    subsidio_frete_percentual: float = 50.0
+    frete_vendedor: float | None = None
     outros_custos: float = 0.0
 
 
@@ -77,16 +169,22 @@ class AnaliseTextoOfertaRequest(BaseModel):
 
 
 def _regra_por_categoria(categoria: str) -> dict:
-    chave = (categoria or "geral").strip().lower()
-    return REGRAS_PRODUTO.get(chave, REGRAS_PRODUTO["geral"])
+    nome = (categoria or "").strip()
+    if nome in CATEGORIAS_ML:
+        return CATEGORIAS_ML[nome]
+    for chave, dados in CATEGORIAS_ML.items():
+        if nome.lower() in chave.lower():
+            return dados
+    return CATEGORIAS_ML["Categoria a confirmar no catálogo ML"]
 
 
 def _detectar_categoria(texto: str) -> str:
     baixo = texto.lower()
-    for categoria, palavras in PALAVRAS_CATEGORIA.items():
-        if any(p in baixo for p in palavras):
-            return categoria
-    return "geral"
+    for categoria, palavras in PALAVRAS_CATEGORIA_ML.items():
+        for palavra in palavras:
+            if re.search(rf"\b{re.escape(palavra)}\b", baixo):
+                return categoria
+    return "Categoria a confirmar no catálogo ML"
 
 
 def _extrair_preco_brl(texto: str) -> float | None:
@@ -118,16 +216,15 @@ def _extrair_preco_brl(texto: str) -> float | None:
 
 def _calcular_lucro_dict(dados: CalculoLucroRequest) -> dict:
     regra = _regra_por_categoria(dados.categoria)
-    taxa_pct = dados.taxa_ml_percentual if dados.taxa_ml_percentual is not None else regra["taxa_ml"]
-    frete_base = dados.frete_cheio if dados.frete_cheio is not None else regra["frete_cheio"]
+    taxa_pct = dados.taxa_ml_percentual if dados.taxa_ml_percentual is not None else regra["classico_pct"]
+    frete_vendedor = dados.frete_vendedor if dados.frete_vendedor is not None else regra["frete_padrao_calc"]
 
     comissao_ml = dados.preco_venda * (taxa_pct / 100.0)
-    frete_liquido = frete_base * (1.0 - (dados.subsidio_frete_percentual / 100.0))
     lucro_liquido = (
         dados.preco_venda
         - dados.custo_produto
         - comissao_ml
-        - frete_liquido
+        - frete_vendedor
         - dados.outros_custos
     )
     margem_percentual = (
@@ -135,13 +232,13 @@ def _calcular_lucro_dict(dados: CalculoLucroRequest) -> dict:
     )
 
     return {
-        "categoria": (dados.categoria or "geral").lower(),
+        "tipo_anuncio": "Clássico",
+        "categoria": dados.categoria,
         "preco_venda": round(dados.preco_venda, 2),
         "custo_produto": round(dados.custo_produto, 2),
         "taxa_ml_percentual": round(taxa_pct, 2),
         "comissao_ml": round(comissao_ml, 2),
-        "frete_cheio": round(frete_base, 2),
-        "frete_com_subsidio": round(frete_liquido, 2),
+        "frete_vendedor": round(frete_vendedor, 2),
         "outros_custos": round(dados.outros_custos, 2),
         "lucro_liquido": round(lucro_liquido, 2),
         "margem_percentual": round(margem_percentual, 2),
@@ -161,12 +258,18 @@ def _analisar_texto_dict(dados: AnaliseTextoOfertaRequest) -> dict:
         }
 
     categoria = _detectar_categoria(dados.texto)
+    regra = _regra_por_categoria(categoria)
     return {
         "aprovada": True,
         "filtro": "50 < preco < 500",
         "oferta": {
+            "tipo_anuncio": "Clássico",
             "categoria": categoria,
             "preco_compra": round(preco_compra, 2),
+            "classico_pct": regra["classico_pct"],
+            "peso_tipico": regra["peso_tipico"],
+            "frete_abaixo_79": regra["frete_abaixo_79"],
+            "frete_acima_79": regra["frete_acima_79"],
             "preco_venda_ml": None,
             "lucro_liquido": None,
         },
@@ -193,11 +296,11 @@ async def _buscar_ofertas_filtradas() -> list[dict]:
             continue
 
         if 50.0 < preco < 500.0:
-            categoria = str(item.get("categoria", "geral")).lower()
+            categoria = str(item.get("categoria", "Categoria a confirmar no catálogo ML"))
             regra = _regra_por_categoria(categoria)
-            custo = float(item.get("custo", preco * regra["custo_padrao_pct"]))
-            frete_cheio = float(item.get("frete_cheio", regra["frete_cheio"]))
-            taxa_ml = float(item.get("taxa_ml", regra["taxa_ml"]))
+            custo = float(item.get("custo", 0))
+            frete = float(item.get("frete_vendedor", regra["frete_padrao_calc"]))
+            taxa_ml = float(item.get("taxa_ml", regra["classico_pct"]))
 
             calc = _calcular_lucro_dict(
                 CalculoLucroRequest(
@@ -205,7 +308,7 @@ async def _buscar_ofertas_filtradas() -> list[dict]:
                     custo_produto=custo,
                     categoria=categoria,
                     taxa_ml_percentual=taxa_ml,
-                    frete_cheio=frete_cheio,
+                    frete_vendedor=frete,
                 )
             )
             filtradas.append({
@@ -262,9 +365,14 @@ async def _avaliar_e_notificar_texto(texto: str, msg_id: int | None = None):
     if destino_alerta:
         resumo = (
             "Oferta filtrada (> R$ 50 e < R$ 500)\n"
-            f"Categoria: {oferta['categoria']}\n"
+            f"Categoria ML: {oferta['categoria']}\n"
             f"Preço de compra (✅): R$ {oferta['preco_compra']:.2f}\n"
-            "Venda / Taxa / Frete / Lucro ML: pendente de consulta no ML"
+            f"Anúncio: Clássico ({oferta['classico_pct']:.1f}% da categoria)\n"
+            f"Envio (já c/ subsídio até 50% reputação verde · {oferta['peso_tipico']}):\n"
+            f"  • Venda < R$ 79: {oferta['frete_abaixo_79']}\n"
+            f"  • Venda ≥ R$ 79 (frete grátis): {oferta['frete_acima_79']}\n"
+            "  • Acima de 9 kg: R$ 38,25 a R$ 70,95+ (até 13 kg) / até R$ 262,85 (+150 kg)\n"
+            "Preço de venda e lucro líq.: aguardando consulta no ML"
         )
         await _enviar_telegram(destino_alerta, resumo)
 
@@ -524,11 +632,11 @@ async def telegram_webhook(request: Request):
 
     if texto.startswith("/start"):
         msg = (
-            "Green Edge ativo!\n\n"
+            "Green Edge ativo (Clássico + desc. rep. verde)!\n\n"
             "Comandos:\n"
-            "/ofertas - Puxa ofertas entre R$ 50 e R$ 500 e calcula margem\n"
-            "/lucro <venda> <custo> [categoria] [frete_cheio]\n"
-            "Ex: /lucro 250 120 eletronicos 40\n\n"
+            "/ofertas - Puxa ofertas entre R$ 50 e R$ 500\n"
+            "/lucro <venda> <custo> [frete_vendedor]\n"
+            "Ex: /lucro 320 180 22\n\n"
             "/dre - Ver resumo atual"
         )
         await _enviar_telegram(destino, msg)
@@ -540,13 +648,13 @@ async def telegram_webhook(request: Request):
             await _enviar_telegram(destino, "Nenhuma oferta encontrada entre R$ 50 e R$ 500.")
             return {"ok": True}
 
-        linhas = ["Ofertas filtradas (> R$ 50 e < R$ 500):"]
+        linhas = ["Ofertas filtradas (> R$ 50 e < R$ 500) · Clássico:"]
         for item in ofertas:
             linhas.append(
                 f"\n• {item['titulo']} ({item['categoria']})\n"
-                f"  Preço: R$ {item['preco_venda']:.2f} | Custo: R$ {item['custo_produto']:.2f}\n"
-                f"  Taxa ({item['taxa_ml_percentual']:.1f}%): R$ {item['comissao_ml']:.2f} | "
-                f"Frete c/ 50%: R$ {item['frete_com_subsidio']:.2f}\n"
+                f"  Venda: R$ {item['preco_venda']:.2f} | Custo: R$ {item['custo_produto']:.2f}\n"
+                f"  Clássico ({item['taxa_ml_percentual']:.1f}%): R$ {item['comissao_ml']:.2f} | "
+                f"Frete (c/ desc. verde): R$ {item['frete_vendedor']:.2f}\n"
                 f"  Lucro líq.: R$ {item['lucro_liquido']:.2f} ({item['margem_percentual']:.1f}%)"
             )
         await _enviar_telegram(destino, "\n".join(linhas))
@@ -571,29 +679,18 @@ async def telegram_webhook(request: Request):
         if len(partes) < 3:
             await _enviar_telegram(
                 destino,
-                "Use: /lucro <venda> <custo> [categoria] [frete_cheio]\nEx: /lucro 250 120 eletronicos 40",
+                "Use: /lucro <venda> <custo> [frete_vendedor]\nEx: /lucro 320 180 22",
             )
             return {"ok": True}
 
         try:
             venda = float(partes[1].replace(",", "."))
             custo = float(partes[2].replace(",", "."))
-            categoria = (
-                partes[3].lower()
-                if len(partes) >= 4 and not partes[3].replace(",", ".").replace(".", "", 1).isdigit()
-                else "geral"
-            )
-            frete_idx = (
-                4
-                if categoria != "geral"
-                or (len(partes) >= 4 and not partes[3].replace(",", ".").replace(".", "", 1).isdigit())
-                else 3
-            )
-            frete = float(partes[frete_idx].replace(",", ".")) if len(partes) > frete_idx else None
+            frete = float(partes[3].replace(",", ".")) if len(partes) >= 4 else None
         except ValueError:
             await _enviar_telegram(
                 destino,
-                "Valores inválidos. Ex: /lucro 250 120 eletronicos 40",
+                "Valores inválidos. Ex: /lucro 320 180 22",
             )
             return {"ok": True}
 
@@ -601,16 +698,15 @@ async def telegram_webhook(request: Request):
             CalculoLucroRequest(
                 preco_venda=venda,
                 custo_produto=custo,
-                categoria=categoria,
-                frete_cheio=frete,
+                frete_vendedor=frete,
             )
         )
         msg = (
-            f"Simulação de Lucro ({res['categoria']})\n"
+            f"Simulação Clássico ({res['categoria']})\n"
             f"Venda: R$ {res['preco_venda']:.2f}\n"
             f"Custo: R$ {res['custo_produto']:.2f}\n"
-            f"Taxa ML ({res['taxa_ml_percentual']:.1f}%): R$ {res['comissao_ml']:.2f}\n"
-            f"Frete (50% subsídio): R$ {res['frete_com_subsidio']:.2f} (cheio R$ {res['frete_cheio']:.2f})\n"
+            f"Comissão Clássico ({res['taxa_ml_percentual']:.1f}%): R$ {res['comissao_ml']:.2f}\n"
+            f"Frete (c/ desc. rep. verde): R$ {res['frete_vendedor']:.2f}\n"
             f"Lucro líquido: R$ {res['lucro_liquido']:.2f} ({res['margem_percentual']:.1f}%)"
         )
         await _enviar_telegram(destino, msg)
