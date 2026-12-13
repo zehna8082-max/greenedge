@@ -86,7 +86,7 @@ TG_API_HASH = os.getenv("TG_API_HASH", "").strip()
 TG_SESSION_STRING = os.getenv("TG_SESSION_STRING", "").strip()
 TG_CANAL_ALVO = os.getenv("TG_CANAL_ALVO", "").strip()
 
-# Categorias reais do Mercado Livre Brasil (apenas nome final exibido no alerta + tarifa Clássico)
+# Categorias internas do ML para cálculo de taxa Clássica
 CATEGORIAS_ML = {
     "Televisores": {"classico_pct": 11.5, "frete_padrao_calc": 25.00},
     "Celulares e Telefones": {"classico_pct": 11.5, "frete_padrao_calc": 17.50},
@@ -403,14 +403,16 @@ async def _avaliar_e_notificar_texto(
     oferta = analise["oferta"]
     destino_alerta = TELEGRAM_NOTIFY_CHAT_ID or TELEGRAM_CHANNEL_ID
     if destino_alerta:
-        resumo = (
-            "🛒 Oferta encontrada\n\n"
-            f"🏷️ Categoria: {oferta['categoria']} ({oferta['classico_pct']:.1f}%)\n"
+        # 1) Envia o post original diretamente (com foto se houver)
+        await _enviar_telegram(destino_alerta, texto_limpo, foto_bytes=foto_bytes)
+
+        # 2) Envia logo abaixo os campos de simulação (sem "Oferta encontrada" nem "Categoria")
+        caption_simulacao = (
             f"💰 Preço atual: R$ {oferta['preco_atual']:.2f}\n"
             "📊 Preço médio: \n"
             "📈 Lucro simulado: "
         )
-        await _enviar_telegram(destino_alerta, resumo, foto_bytes=foto_bytes)
+        await _enviar_telegram(destino_alerta, caption_simulacao)
 
 
 async def _userbot_loop():
