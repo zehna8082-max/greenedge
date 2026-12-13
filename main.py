@@ -12,6 +12,7 @@ from telethon.sessions import StringSession
 TOKENS = {}
 EVENTS = []
 IDS_PROCESSADOS: set[int] = set()
+INICIALIZADO_EM: float = 0.0
 
 TUNNEL_URL = os.getenv(
     "PUBLIC_BASE_URL",
@@ -28,7 +29,6 @@ TG_API_HASH = os.getenv("TG_API_HASH", "").strip()
 TG_SESSION_STRING = os.getenv("TG_SESSION_STRING", "").strip()
 TG_CANAL_ALVO = os.getenv("TG_CANAL_ALVO", "").strip()
 
-# Categorias ML Brasil (2026) — Anúncio Clássico sempre + envio com desconto de reputação verde (até 50% embutido)
 CATEGORIAS_ML = {
     "Eletrodomésticos > Pequenos Eletrodomésticos": {
         "classico_pct": 12.0,
@@ -39,9 +39,9 @@ CATEGORIAS_ML = {
     },
     "Casa, Móveis e Decoração": {
         "classico_pct": 12.0,
-        "peso_tipico": "0,5 a 2 kg (ou > 9 kg se móvel/grande)",
+        "peso_tipico": "0,5 a 2 kg (ou > 9 kg se grande)",
         "frete_abaixo_79": "R$ 6,05 a R$ 14,45",
-        "frete_acima_79": "R$ 14,00 a R$ 25,55 (até R$ 70,95+ se > 9 kg)",
+        "frete_acima_79": "R$ 14,00 a R$ 25,55",
         "frete_padrao_calc": 19.00,
     },
     "Celulares e Telefones": {
@@ -69,7 +69,7 @@ CATEGORIAS_ML = {
         "classico_pct": 12.0,
         "peso_tipico": "1 a 4 kg (ou > 9 kg se pesado)",
         "frete_abaixo_79": "R$ 6,15 a R$ 14,45",
-        "frete_acima_79": "R$ 14,75 a R$ 29,25 (até R$ 70,95+ se > 9 kg)",
+        "frete_acima_79": "R$ 14,75 a R$ 29,25",
         "frete_padrao_calc": 22.50,
     },
     "Games": {
@@ -90,14 +90,14 @@ CATEGORIAS_ML = {
         "classico_pct": 12.5,
         "peso_tipico": "0,5 a 2 kg (ou > 9 kg)",
         "frete_abaixo_79": "R$ 6,05 a R$ 14,45",
-        "frete_acima_79": "R$ 14,00 a R$ 25,55 (até R$ 70,95+ se > 9 kg)",
+        "frete_acima_79": "R$ 14,00 a R$ 25,55",
         "frete_padrao_calc": 19.50,
     },
     "Categoria a confirmar no catálogo ML": {
         "classico_pct": 12.0,
-        "peso_tipico": "depende do item (peso real ou cubado)",
+        "peso_tipico": "depende do item",
         "frete_abaixo_79": "R$ 5,65 a R$ 14,45",
-        "frete_acima_79": "R$ 12,95 a R$ 70,95+ (acima de 9 kg conforme peso/preço)",
+        "frete_acima_79": "R$ 12,95 a R$ 29,25",
         "frete_padrao_calc": 20.00,
     },
 }
@@ -367,12 +367,11 @@ async def _avaliar_e_notificar_texto(texto: str, msg_id: int | None = None):
             "Oferta filtrada (> R$ 50 e < R$ 500)\n"
             f"Categoria ML: {oferta['categoria']}\n"
             f"Preço de compra (✅): R$ {oferta['preco_compra']:.2f}\n"
-            f"Anúncio: Clássico ({oferta['classico_pct']:.1f}% da categoria)\n"
-            f"Envio (já c/ subsídio até 50% reputação verde · {oferta['peso_tipico']}):\n"
-            f"  • Venda < R$ 79: {oferta['frete_abaixo_79']}\n"
-            f"  • Venda ≥ R$ 79 (frete grátis): {oferta['frete_acima_79']}\n"
-            "  • Acima de 9 kg: R$ 38,25 a R$ 70,95+ (até 13 kg) / até R$ 262,85 (+150 kg)\n"
-            "Preço de venda e lucro líq.: aguardando consulta no ML"
+            f"Anúncio: Clássico ({oferta['classico_pct']:.1f}%)\n"
+            f"Envio (subsídio rep. verde · {oferta['peso_tipico']}):\n"
+            f"  • < R$ 79: {oferta['frete_abaixo_79']}\n"
+            f"  • ≥ R$ 79: {oferta['frete_acima_79']} (acima de 9 kg: R$ 38,25 a R$ 107,85+)\n"
+            "Venda e lucro líq.: aguardando consulta no ML"
         )
         await _enviar_telegram(destino_alerta, resumo)
 
@@ -393,6 +392,10 @@ async def _userbot_loop():
 
     @client.on(events.NewMessage(chats=canal))
     async def on_new_message(event):
+        if event.date and event.date.timestamp() < INICIALIZADO_EM:
+            if event.id is not None:
+                IDS_PROCESSADOS.add(event.id)
+            return
         print(f"[USERBOT] Nova mensagem {event.id}: {(event.raw_text or '')[:60]}", flush=True)
         await _avaliar_e_notificar_texto(event.raw_text or "", event.id)
 
@@ -409,9 +412,10 @@ async def _userbot_loop():
             print(f"[USERBOT] Conectado e monitorando: {getattr(entidade, 'title', canal)}", flush=True)
             espera_reconexao = 10
 
-            async for mensagem in client.iter_messages(canal, limit=20):
-                if mensagem and mensagem.raw_text:
-                    await _avaliar_e_notificar_texto(mensagem.raw_text, mensagem.id)
+            # Marca mensagens antigas como já vistas para não repetir após reset
+            async for mensagem in client.iter_messages(canal, limit=30):
+                if mensagem and mensagem.id is not None:
+                    IDS_PROCESSADOS.add(mensagem.id)
 
             await client.run_until_disconnected()
         except asyncio.CancelledError:
@@ -445,6 +449,12 @@ async def _keepalive_loop():
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global INICIALIZADO_EM
+    INICIALIZADO_EM = asyncio.get_running_loop().time()
+    # Usa timestamp real do sistema para comparar com event.date.timestamp()
+    import time
+    INICIALIZADO_EM = time.time()
+
     tasks = []
     if os.getenv("ENABLE_KEEPALIVE", "false").lower() == "true":
         tasks.append(asyncio.create_task(_keepalive_loop()))
@@ -632,7 +642,7 @@ async def telegram_webhook(request: Request):
 
     if texto.startswith("/start"):
         msg = (
-            "Green Edge ativo (Clássico + desc. rep. verde)!\n\n"
+            "Green Edge ativo (Clássico + rep. verde)!\n\n"
             "Comandos:\n"
             "/ofertas - Puxa ofertas entre R$ 50 e R$ 500\n"
             "/lucro <venda> <custo> [frete_vendedor]\n"
@@ -654,7 +664,7 @@ async def telegram_webhook(request: Request):
                 f"\n• {item['titulo']} ({item['categoria']})\n"
                 f"  Venda: R$ {item['preco_venda']:.2f} | Custo: R$ {item['custo_produto']:.2f}\n"
                 f"  Clássico ({item['taxa_ml_percentual']:.1f}%): R$ {item['comissao_ml']:.2f} | "
-                f"Frete (c/ desc. verde): R$ {item['frete_vendedor']:.2f}\n"
+                f"Frete: R$ {item['frete_vendedor']:.2f}\n"
                 f"  Lucro líq.: R$ {item['lucro_liquido']:.2f} ({item['margem_percentual']:.1f}%)"
             )
         await _enviar_telegram(destino, "\n".join(linhas))
@@ -706,7 +716,7 @@ async def telegram_webhook(request: Request):
             f"Venda: R$ {res['preco_venda']:.2f}\n"
             f"Custo: R$ {res['custo_produto']:.2f}\n"
             f"Comissão Clássico ({res['taxa_ml_percentual']:.1f}%): R$ {res['comissao_ml']:.2f}\n"
-            f"Frete (c/ desc. rep. verde): R$ {res['frete_vendedor']:.2f}\n"
+            f"Frete: R$ {res['frete_vendedor']:.2f}\n"
             f"Lucro líquido: R$ {res['lucro_liquido']:.2f} ({res['margem_percentual']:.1f}%)"
         )
         await _enviar_telegram(destino, msg)
