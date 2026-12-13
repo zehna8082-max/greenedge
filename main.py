@@ -90,6 +90,17 @@ def _detectar_categoria(texto: str) -> str:
 
 
 def _extrair_preco_brl(texto: str) -> float | None:
+    match_check = re.search(
+        r"✅[^\n\r0-9]*([0-9]{1,3}(?:\.[0-9]{3})*(?:,[0-9]{1,2})|[0-9]+(?:[.,][0-9]{1,2})?)",
+        texto,
+    )
+    if match_check:
+        limpo = match_check.group(1).replace(".", "").replace(",", ".")
+        try:
+            return float(limpo)
+        except ValueError:
+            pass
+
     matches = re.findall(
         r"R\$\s*([0-9]{1,3}(?:\.[0-9]{3})*(?:,[0-9]{1,2})|[0-9]+(?:[.,][0-9]{1,2})?)",
         texto,
@@ -138,37 +149,27 @@ def _calcular_lucro_dict(dados: CalculoLucroRequest) -> dict:
 
 
 def _analisar_texto_dict(dados: AnaliseTextoOfertaRequest) -> dict:
-    preco = _extrair_preco_brl(dados.texto)
-    if preco is None:
-        return {"aprovada": False, "motivo": "Não foi possível extrair preço em R$ do texto."}
+    preco_compra = _extrair_preco_brl(dados.texto)
+    if preco_compra is None:
+        return {"aprovada": False, "motivo": "Não foi possível extrair preço após ✅ nem em R$."}
 
-    if not (50.0 < preco < 500.0):
+    if not (50.0 < preco_compra < 500.0):
         return {
             "aprovada": False,
-            "motivo": f"Preço R$ {preco:.2f} fora da faixa (> 50 e < 500).",
-            "preco_detectado": round(preco, 2),
+            "motivo": f"Preço R$ {preco_compra:.2f} fora da faixa (> 50 e < 500).",
+            "preco_detectado": round(preco_compra, 2),
         }
 
     categoria = _detectar_categoria(dados.texto)
-    regra = _regra_por_categoria(categoria)
-    custo = (
-        dados.custo_estimado
-        if dados.custo_estimado is not None
-        else round(preco * regra["custo_padrao_pct"], 2)
-    )
-
-    calc = _calcular_lucro_dict(
-        CalculoLucroRequest(
-            preco_venda=preco,
-            custo_produto=custo,
-            categoria=categoria,
-            outros_custos=dados.outros_custos,
-        )
-    )
     return {
         "aprovada": True,
         "filtro": "50 < preco < 500",
-        "calculo": calc,
+        "oferta": {
+            "categoria": categoria,
+            "preco_compra": round(preco_compra, 2),
+            "preco_venda_ml": None,
+            "lucro_liquido": None,
+        },
     }
 
 
@@ -256,34 +257,35 @@ async def _avaliar_e_notificar_texto(texto: str, msg_id: int | None = None):
     if not analise.get("aprovada"):
         return
 
-    calc = analise["calculo"]
+    oferta = analise["oferta"]
     destino_alerta = TELEGRAM_NOTIFY_CHAT_ID or TELEGRAM_CHANNEL_ID
     if destino_alerta:
         resumo = (
             "Oferta filtrada (> R$ 50 e < R$ 500)\n"
-            f"Categoria: {calc['categoria']}\n"
-            f"Preço: R$ {calc['preco_venda']:.2f}\n"
-            f"Custo est.: R$ {calc['custo_produto']:.2f}\n"
-            f"Taxa ML ({calc['taxa_ml_percentual']:.1f}%): R$ {calc['comissao_ml']:.2f}\n"
-            f"Frete (50% subsídio): R$ {calc['frete_com_subsidio']:.2f}\n"
-            f"Lucro líq. est.: R$ {calc['lucro_liquido']:.2f} ({calc['margem_percentual']:.1f}%)"
+            f"Categoria: {oferta['categoria']}\n"
+            f"Preço de compra (✅): R$ {oferta['preco_compra']:.2f}\n"
+            "Venda / Taxa / Frete / Lucro ML: pendente de consulta no ML"
         )
         await _enviar_telegram(destino_alerta, resumo)
 
 
 async def _userbot_loop():
     if not TG_SESSION_STRING or not TG_CANAL_ALVO or not TG_API_ID_RAW or not TG_API_HASH:
+        print("[USERBOT] Variáveis ausentes. Loop não iniciado.", flush=True)
         return
 
     try:
         api_id = int(TG_API_ID_RAW)
     except ValueError:
+        print("[USERBOT] TG_API_ID inválido.", flush=True)
         return
 
+    canal = int(TG_CANAL_ALVO) if TG_CANAL_ALVO.lstrip("-").isdigit() else TG_CANAL_ALVO
     client = TelegramClient(StringSession(TG_SESSION_STRING), api_id, TG_API_HASH)
 
-    @client.on(events.NewMessage(chats=TG_CANAL_ALVO))
+    @client.on(events.NewMessage(chats=canal))
     async def on_new_message(event):
+        print(f"[USERBOT] Nova mensagem {event.id}: {(event.raw_text or '')[:60]}", flush=True)
         await _avaliar_e_notificar_texto(event.raw_text or "", event.id)
 
     espera_reconexao = 10
@@ -292,11 +294,14 @@ async def _userbot_loop():
             if not client.is_connected():
                 await client.connect()
             if not await client.is_user_authorized():
-                await client.start()
+                print("[USERBOT] Sessão não autorizada.", flush=True)
+                return
 
+            entidade = await client.get_entity(canal)
+            print(f"[USERBOT] Conectado e monitorando: {getattr(entidade, 'title', canal)}", flush=True)
             espera_reconexao = 10
 
-            async for mensagem in client.iter_messages(TG_CANAL_ALVO, limit=20):
+            async for mensagem in client.iter_messages(canal, limit=20):
                 if mensagem and mensagem.raw_text:
                     await _avaliar_e_notificar_texto(mensagem.raw_text, mensagem.id)
 
@@ -307,7 +312,8 @@ async def _userbot_loop():
             except Exception:
                 pass
             raise
-        except Exception:
+        except Exception as e:
+            print(f"[USERBOT] Erro: {type(e).__name__}: {e}", flush=True)
             try:
                 await client.disconnect()
             except Exception:
