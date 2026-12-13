@@ -1,4 +1,5 @@
 import asyncio
+import io
 import os
 import re
 import time
@@ -15,18 +16,15 @@ EVENTS = []
 IDS_PROCESSADOS: set[int] = set()
 INICIALIZADO_EM: float = 0.0
 
-# Configurações dinâmicas em memória (ajustáveis via comandos /faixa e /blacklist)
 CONFIG_FILTRO = {
     "preco_min": 50.0,
     "preco_max": 500.0,
 }
 
 BLACKLIST_TERMOS: set[str] = {
-    # Ar-condicionado
     "ar condicionado",
     "ar-condicionado",
     "split inverter",
-    # Cremes, hidratantes e beleza
     "creme",
     "cremes",
     "hidratante",
@@ -60,10 +58,17 @@ BLACKLIST_TERMOS: set[str] = {
     "corretivo",
     "pó compacto",
     "po compacto",
+    "esmalte",
+    "tintura",
+    "chapinha",
+    "prancha alisadora",
+    "escova secadora",
+    "secador de cabelo",
     "cosmético",
     "cosmetico",
     "cosméticos",
     "cosmeticos",
+    "skincare",
 }
 
 TUNNEL_URL = os.getenv(
@@ -81,72 +86,29 @@ TG_API_HASH = os.getenv("TG_API_HASH", "").strip()
 TG_SESSION_STRING = os.getenv("TG_SESSION_STRING", "").strip()
 TG_CANAL_ALVO = os.getenv("TG_CANAL_ALVO", "").strip()
 
-# Categorias e subcategorias oficiais Mercado Livre Brasil (tarifa Clássico)
+# Categorias reais do Mercado Livre Brasil (apenas nome final exibido no alerta + tarifa Clássico)
 CATEGORIAS_ML = {
-    "Eletrônicos, Áudio e Vídeo > Televisores": {
-        "classico_pct": 11.5,
-        "frete_padrao_calc": 25.00,
-    },
-    "Eletrônicos, Áudio e Vídeo": {
-        "classico_pct": 12.0,
-        "frete_padrao_calc": 18.50,
-    },
-    "Eletrodomésticos > Pequenos Eletrodomésticos": {
-        "classico_pct": 12.0,
-        "frete_padrao_calc": 20.50,
-    },
-    "Casa, Móveis e Decoração": {
-        "classico_pct": 12.0,
-        "frete_padrao_calc": 19.00,
-    },
-    "Celulares e Telefones": {
-        "classico_pct": 11.5,
-        "frete_padrao_calc": 17.50,
-    },
-    "Informática": {
-        "classico_pct": 11.5,
-        "frete_padrao_calc": 19.00,
-    },
-    "Ferramentas": {
-        "classico_pct": 12.0,
-        "frete_padrao_calc": 22.50,
-    },
-    "Games": {
-        "classico_pct": 12.0,
-        "frete_padrao_calc": 18.00,
-    },
-    "Beleza e Cuidado Pessoal": {
-        "classico_pct": 13.0,
-        "frete_padrao_calc": 17.50,
-    },
-    "Esportes e Fitness": {
-        "classico_pct": 12.5,
-        "frete_padrao_calc": 19.50,
-    },
-    "Categoria a confirmar no catálogo ML": {
-        "classico_pct": 12.0,
-        "frete_padrao_calc": 20.00,
-    },
+    "Televisores": {"classico_pct": 11.5, "frete_padrao_calc": 25.00},
+    "Celulares e Telefones": {"classico_pct": 11.5, "frete_padrao_calc": 17.50},
+    "Informática": {"classico_pct": 11.5, "frete_padrao_calc": 19.00},
+    "Eletrônicos, Áudio e Vídeo": {"classico_pct": 12.0, "frete_padrao_calc": 18.50},
+    "Games": {"classico_pct": 12.0, "frete_padrao_calc": 18.00},
+    "Eletrodomésticos": {"classico_pct": 12.0, "frete_padrao_calc": 21.00},
+    "Casa, Móveis e Decoração": {"classico_pct": 12.0, "frete_padrao_calc": 19.00},
+    "Ferramentas": {"classico_pct": 12.0, "frete_padrao_calc": 22.50},
+    "Esportes e Fitness": {"classico_pct": 12.5, "frete_padrao_calc": 19.50},
+    "Beleza e Cuidado Pessoal": {"classico_pct": 13.0, "frete_padrao_calc": 17.50},
+    "A confirmar": {"classico_pct": 12.0, "frete_padrao_calc": 20.00},
 }
 
 PALAVRAS_CATEGORIA_ML = {
-    "Eletrônicos, Áudio e Vídeo > Televisores": [
+    "Televisores": [
         "smart tv", "televisor", "televisão", "tv led", "tv qled", "tv oled", "tv 4k", "tv",
     ],
     "Eletrônicos, Áudio e Vídeo": [
         "tv stick", "fire tv", "chromecast", "fone", "headphone", "earbuds",
         "caixa de som", "soundbar", "jbl", "projetor", "câmera", "camera",
         "alexa", "echo dot",
-    ],
-    "Eletrodomésticos > Pequenos Eletrodomésticos": [
-        "aspirador", "fritadeira", "air fryer", "airfryer", "liquidificador",
-        "cafeteira", "batedeira", "sanduicheira", "mixer", "purificador",
-        "chaleira elétrica", "ferro de passar", "passadeira", "extrator",
-    ],
-    "Casa, Móveis e Decoração": [
-        "panela", "frigideira", "jogo de jantar", "faqueiro", "travesseiro",
-        "lençol", "edredom", "toalha", "luminária", "cadeira", "mesa",
-        "organizador", "mop", "lixeira", "garrafa térmica",
     ],
     "Celulares e Telefones": [
         "smartphone", "celular", "iphone", "galaxy", "redmi", "poco",
@@ -157,26 +119,37 @@ PALAVRAS_CATEGORIA_ML = {
         "hd externo", "placa de vídeo", "rtx", "processador", "memória ram",
         "roteador", "impressora", "tablet", "ipad", "webcam",
     ],
+    "Games": [
+        "playstation", "ps5", "ps4", "xbox", "nintendo", "switch",
+        "controle", "dualsense", "joystick", "console",
+    ],
+    "Eletrodomésticos": [
+        "aspirador", "fritadeira", "air fryer", "airfryer", "liquidificador",
+        "cafeteira", "batedeira", "sanduicheira", "mixer", "purificador",
+        "chaleira elétrica", "ferro de passar", "passadeira", "extrator",
+        "geladeira", "micro-ondas", "microondas", "lava e seca", "lavadora",
+    ],
+    "Casa, Móveis e Decoração": [
+        "panela", "frigideira", "jogo de jantar", "faqueiro", "travesseiro",
+        "lençol", "edredom", "toalha", "luminária", "cadeira", "mesa",
+        "organizador", "mop", "lixeira", "garrafa térmica", "guarda-roupa", "colchão",
+    ],
     "Ferramentas": [
         "furadeira", "parafusadeira", "esmerilhadeira", "serra", "trena",
         "martelete", "chave de impacto", "soprador", "multímetro", "multimetro",
         "jogo de ferramentas", "lixadeira", "nível a laser", "compressor",
     ],
-    "Games": [
-        "playstation", "ps5", "ps4", "xbox", "nintendo", "switch",
-        "controle", "dualsense", "joystick", "console",
-    ],
-    "Beleza e Cuidado Pessoal": [
-        "barbeador", "aparador", "massageador",
-    ],
     "Esportes e Fitness": [
         "bicicleta", "haltere", "esteira", "suplemento", "whey", "creatina",
         "garrafa esportiva", "tênis corrida", "mochila trilha", "barraca",
     ],
+    "Beleza e Cuidado Pessoal": [
+        "barbeador", "aparador", "massageador",
+    ],
 }
 
 OFERTAS_EXEMPLO = [
-    {"titulo": "Aspirador Vertical Portátil", "categoria": "Eletrodomésticos > Pequenos Eletrodomésticos", "preco": 219.90, "custo": 129.00},
+    {"titulo": "Aspirador Vertical Portátil", "categoria": "Eletrodomésticos", "preco": 219.90, "custo": 129.00},
     {"titulo": "TV Stick Full HD", "categoria": "Eletrônicos, Áudio e Vídeo", "preco": 249.00, "custo": 145.00},
     {"titulo": "Esmerilhadeira Compacta", "categoria": "Ferramentas", "preco": 349.00, "custo": 210.00},
 ]
@@ -185,7 +158,7 @@ OFERTAS_EXEMPLO = [
 class CalculoLucroRequest(BaseModel):
     preco_venda: float
     custo_produto: float
-    categoria: str = "Categoria a confirmar no catálogo ML"
+    categoria: str = "A confirmar"
     taxa_ml_percentual: float | None = None
     frete_vendedor: float | None = None
     outros_custos: float = 0.0
@@ -201,10 +174,14 @@ def _regra_por_categoria(categoria: str) -> dict:
     nome = (categoria or "").strip()
     if nome in CATEGORIAS_ML:
         return CATEGORIAS_ML[nome]
+    if " > " in nome:
+        ultima = nome.split(" > ")[-1].strip()
+        if ultima in CATEGORIAS_ML:
+            return CATEGORIAS_ML[ultima]
     for chave, dados in CATEGORIAS_ML.items():
         if nome.lower() in chave.lower():
             return dados
-    return CATEGORIAS_ML["Categoria a confirmar no catálogo ML"]
+    return CATEGORIAS_ML["A confirmar"]
 
 
 def _detectar_categoria(texto: str) -> str:
@@ -215,7 +192,7 @@ def _detectar_categoria(texto: str) -> str:
         for palavra in palavras:
             if re.search(rf"\b{re.escape(palavra)}\b", baixo):
                 return categoria
-    return "Categoria a confirmar no catálogo ML"
+    return "A confirmar"
 
 
 def _verificar_blacklist(texto: str) -> str | None:
@@ -292,18 +269,18 @@ def _analisar_texto_dict(dados: AnaliseTextoOfertaRequest) -> dict:
             "blacklist": termo_bloqueado,
         }
 
-    preco_compra = _extrair_preco_brl(dados.texto)
-    if preco_compra is None:
+    preco_atual = _extrair_preco_brl(dados.texto)
+    if preco_atual is None:
         return {"aprovada": False, "motivo": "Não foi possível extrair preço."}
 
     p_min = CONFIG_FILTRO["preco_min"]
     p_max = CONFIG_FILTRO["preco_max"]
 
-    if not (p_min < preco_compra < p_max):
+    if not (p_min < preco_atual < p_max):
         return {
             "aprovada": False,
-            "motivo": f"Preço R$ {preco_compra:.2f} fora da faixa (> {p_min:.2f} e < {p_max:.2f}).",
-            "preco_detectado": round(preco_compra, 2),
+            "motivo": f"Preço R$ {preco_atual:.2f} fora da faixa (> {p_min:.2f} e < {p_max:.2f}).",
+            "preco_detectado": round(preco_atual, 2),
         }
 
     categoria = _detectar_categoria(dados.texto)
@@ -312,10 +289,10 @@ def _analisar_texto_dict(dados: AnaliseTextoOfertaRequest) -> dict:
         "aprovada": True,
         "oferta": {
             "categoria": categoria,
-            "preco_compra": round(preco_compra, 2),
+            "preco_atual": round(preco_atual, 2),
             "classico_pct": regra["classico_pct"],
-            "preco_venda_ml": None,
-            "lucro_liquido": None,
+            "preco_medio": None,
+            "lucro_simulado": None,
         },
     }
 
@@ -347,7 +324,7 @@ async def _buscar_ofertas_filtradas() -> list[dict]:
             continue
 
         if p_min < preco < p_max:
-            categoria = str(item.get("categoria", "Categoria a confirmar no catálogo ML"))
+            categoria = str(item.get("categoria", "A confirmar"))
             regra = _regra_por_categoria(categoria)
             custo = float(item.get("custo", 0))
             frete = float(item.get("frete_vendedor", regra["frete_padrao_calc"]))
@@ -381,12 +358,20 @@ def _dre_resumo_dict() -> dict:
     }
 
 
-async def _enviar_telegram(chat_id: int | str, texto: str):
+async def _enviar_telegram(chat_id: int | str, texto: str, foto_bytes: bytes | None = None):
     if not TELEGRAM_BOT_TOKEN or not chat_id:
         return
-    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
-    async with httpx.AsyncClient(timeout=10.0) as client:
-        await client.post(url, json={"chat_id": chat_id, "text": texto})
+    async with httpx.AsyncClient(timeout=15.0) as client:
+        if foto_bytes:
+            url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendPhoto"
+            await client.post(
+                url,
+                data={"chat_id": str(chat_id), "caption": texto},
+                files={"photo": ("oferta.jpg", foto_bytes, "image/jpeg")},
+            )
+        else:
+            url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+            await client.post(url, json={"chat_id": chat_id, "text": texto})
 
 
 def _canal_autorizado(chat_id: int | str) -> bool:
@@ -395,7 +380,11 @@ def _canal_autorizado(chat_id: int | str) -> bool:
     return str(chat_id) == TELEGRAM_CHANNEL_ID
 
 
-async def _avaliar_e_notificar_texto(texto: str, msg_id: int | None = None):
+async def _avaliar_e_notificar_texto(
+    texto: str,
+    msg_id: int | None = None,
+    foto_bytes: bytes | None = None,
+):
     if msg_id is not None:
         if msg_id in IDS_PROCESSADOS:
             return
@@ -415,12 +404,13 @@ async def _avaliar_e_notificar_texto(texto: str, msg_id: int | None = None):
     destino_alerta = TELEGRAM_NOTIFY_CHAT_ID or TELEGRAM_CHANNEL_ID
     if destino_alerta:
         resumo = (
-            f"Categoria: {oferta['categoria']} ({oferta['classico_pct']:.1f}%)\n"
-            f"Compra: R$ {oferta['preco_compra']:.2f}\n"
-            "Envio: —\n"
-            "Venda / Lucro ML: aguardando consulta"
+            "🛒 Oferta encontrada\n\n"
+            f"🏷️ Categoria: {oferta['categoria']} ({oferta['classico_pct']:.1f}%)\n"
+            f"💰 Preço atual: R$ {oferta['preco_atual']:.2f}\n"
+            "📊 Preço médio: \n"
+            "📈 Lucro simulado: "
         )
-        await _enviar_telegram(destino_alerta, resumo)
+        await _enviar_telegram(destino_alerta, resumo, foto_bytes=foto_bytes)
 
 
 async def _userbot_loop():
@@ -443,8 +433,17 @@ async def _userbot_loop():
             if event.id is not None:
                 IDS_PROCESSADOS.add(event.id)
             return
+
+        foto_bytes: bytes | None = None
+        if event.photo:
+            buf = io.BytesIO()
+            await event.download_media(file=buf)
+            raw_bytes = buf.getvalue()
+            if raw_bytes:
+                foto_bytes = raw_bytes
+
         print(f"[USERBOT] Nova mensagem {event.id}: {(event.raw_text or '')[:60]}", flush=True)
-        await _avaliar_e_notificar_texto(event.raw_text or "", event.id)
+        await _avaliar_e_notificar_texto(event.raw_text or "", event.id, foto_bytes=foto_bytes)
 
     espera_reconexao = 10
     while True:
