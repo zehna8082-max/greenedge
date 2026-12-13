@@ -11,6 +11,7 @@ from telethon.sessions import StringSession
 
 TOKENS = {}
 EVENTS = []
+IDS_PROCESSADOS: set[int] = set()
 
 TUNNEL_URL = os.getenv(
     "PUBLIC_BASE_URL",
@@ -22,9 +23,9 @@ TELEGRAM_CHANNEL_ID = os.getenv("TELEGRAM_CHANNEL_ID", "").strip()
 TELEGRAM_NOTIFY_CHAT_ID = os.getenv("TELEGRAM_NOTIFY_CHAT_ID", "").strip()
 OFFERS_FEED_URL = os.getenv("OFFERS_FEED_URL", "").strip()
 
-# Credenciais e configuração da conta secundária (userbot)
-TG_API_ID_RAW = os.getenv("TG_API_ID", "35868700").strip()
-TG_API_HASH = os.getenv("TG_API_HASH", "54a6d7992b1f372eb14a9843f87ef52b").strip()
+# Conta secundária (leitura contínua via MTProto)
+TG_API_ID_RAW = os.getenv("TG_API_ID", "").strip()
+TG_API_HASH = os.getenv("TG_API_HASH", "").strip()
 TG_SESSION_STRING = os.getenv("TG_SESSION_STRING", "").strip()
 TG_CANAL_ALVO = os.getenv("TG_CANAL_ALVO", "").strip()
 
@@ -239,6 +240,37 @@ def _canal_autorizado(chat_id: int | str) -> bool:
     return str(chat_id) == TELEGRAM_CHANNEL_ID
 
 
+async def _avaliar_e_notificar_texto(texto: str, msg_id: int | None = None):
+    if msg_id is not None:
+        if msg_id in IDS_PROCESSADOS:
+            return
+        IDS_PROCESSADOS.add(msg_id)
+        if len(IDS_PROCESSADOS) > 5000:
+            IDS_PROCESSADOS.clear()
+
+    texto_limpo = (texto or "").strip()
+    if not texto_limpo:
+        return
+
+    analise = _analisar_texto_dict(AnaliseTextoOfertaRequest(texto=texto_limpo))
+    if not analise.get("aprovada"):
+        return
+
+    calc = analise["calculo"]
+    destino_alerta = TELEGRAM_NOTIFY_CHAT_ID or TELEGRAM_CHANNEL_ID
+    if destino_alerta:
+        resumo = (
+            "Oferta filtrada (> R$ 50 e < R$ 500)\n"
+            f"Categoria: {calc['categoria']}\n"
+            f"Preço: R$ {calc['preco_venda']:.2f}\n"
+            f"Custo est.: R$ {calc['custo_produto']:.2f}\n"
+            f"Taxa ML ({calc['taxa_ml_percentual']:.1f}%): R$ {calc['comissao_ml']:.2f}\n"
+            f"Frete (50% subsídio): R$ {calc['frete_com_subsidio']:.2f}\n"
+            f"Lucro líq. est.: R$ {calc['lucro_liquido']:.2f} ({calc['margem_percentual']:.1f}%)"
+        )
+        await _enviar_telegram(destino_alerta, resumo)
+
+
 async def _userbot_loop():
     if not TG_SESSION_STRING or not TG_CANAL_ALVO or not TG_API_ID_RAW or not TG_API_HASH:
         return
@@ -252,39 +284,36 @@ async def _userbot_loop():
 
     @client.on(events.NewMessage(chats=TG_CANAL_ALVO))
     async def on_new_message(event):
-        texto = (event.raw_text or "").strip()
-        if not texto:
-            return
+        await _avaliar_e_notificar_texto(event.raw_text or "", event.id)
 
-        analise = _analisar_texto_dict(AnaliseTextoOfertaRequest(texto=texto))
-        if not analise.get("aprovada"):
-            return
-
-        calc = analise["calculo"]
-        destino_alerta = TELEGRAM_NOTIFY_CHAT_ID or TELEGRAM_CHANNEL_ID
-        if destino_alerta:
-            resumo = (
-                "Oferta filtrada (> R$ 50 e < R$ 500)\n"
-                f"Categoria: {calc['categoria']}\n"
-                f"Preço: R$ {calc['preco_venda']:.2f}\n"
-                f"Custo est.: R$ {calc['custo_produto']:.2f}\n"
-                f"Taxa ML ({calc['taxa_ml_percentual']:.1f}%): R$ {calc['comissao_ml']:.2f}\n"
-                f"Frete (50% subsídio): R$ {calc['frete_com_subsidio']:.2f}\n"
-                f"Lucro líq. est.: R$ {calc['lucro_liquido']:.2f} ({calc['margem_percentual']:.1f}%)"
-            )
-            await _enviar_telegram(destino_alerta, resumo)
-
-    try:
-        await client.start()
-        await client.run_until_disconnected()
-    except asyncio.CancelledError:
-        await client.disconnect()
-        raise
-    except Exception:
+    espera_reconexao = 10
+    while True:
         try:
-            await client.disconnect()
+            if not client.is_connected():
+                await client.connect()
+            if not await client.is_user_authorized():
+                await client.start()
+
+            espera_reconexao = 10
+
+            async for mensagem in client.iter_messages(TG_CANAL_ALVO, limit=20):
+                if mensagem and mensagem.raw_text:
+                    await _avaliar_e_notificar_texto(mensagem.raw_text, mensagem.id)
+
+            await client.run_until_disconnected()
+        except asyncio.CancelledError:
+            try:
+                await client.disconnect()
+            except Exception:
+                pass
+            raise
         except Exception:
-            pass
+            try:
+                await client.disconnect()
+            except Exception:
+                pass
+            await asyncio.sleep(espera_reconexao)
+            espera_reconexao = min(espera_reconexao * 2, 120)
 
 
 async def _keepalive_loop():
