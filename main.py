@@ -159,6 +159,22 @@ OFERTAS_EXEMPLO = [
 ]
 
 
+def _teclado_fixo_estoque() -> dict:
+    return {
+        "keyboard": [
+            [
+                {"text": "📦 Estoque Canoas", "web_app": {"url": f"{TUNNEL_URL}/estoque?local=canoas"}},
+                {"text": "📦 Estoque MGO", "web_app": {"url": f"{TUNNEL_URL}/estoque?local=mgo"}},
+            ],
+            [
+                {"text": "📦 Abrir Painel Estoque", "web_app": {"url": f"{TUNNEL_URL}/estoque"}},
+            ],
+        ],
+        "resize_keyboard": True,
+        "is_persistent": True,
+    }
+
+
 class CalculoLucroRequest(BaseModel):
     preco_venda: float
     custo_produto: float
@@ -188,9 +204,14 @@ class BaixaVendaEstoqueRequest(BaseModel):
     unidades: int = 1
 
 
+def _salvar_estoque_sync(dados: dict):
+    ESTOQUE_FILE.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 def _carregar_estoque_sync() -> dict:
     padrao = {"canoas": [], "mgo": []}
     if not ESTOQUE_FILE.exists():
+        _salvar_estoque_sync(padrao)
         return padrao
     try:
         raw = json.loads(ESTOQUE_FILE.read_text(encoding="utf-8"))
@@ -199,10 +220,6 @@ def _carregar_estoque_sync() -> dict:
         return {"canoas": canoas, "mgo": mgo}
     except Exception:
         return padrao
-
-
-def _salvar_estoque_sync(dados: dict):
-    ESTOQUE_FILE.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 async def _baixar_estoque_por_venda(
@@ -574,6 +591,7 @@ async def _keepalive_loop():
 async def lifespan(app: FastAPI):
     global INICIALIZADO_EM
     INICIALIZADO_EM = time.time()
+    _carregar_estoque_sync()
 
     tasks = []
     if os.getenv("ENABLE_KEEPALIVE", "false").lower() == "true":
@@ -766,11 +784,11 @@ async def estoque_mini_app():
         .item-top {
           display: flex;
           justify-content: space-between;
-          align-items: center;
+          align-items: flex-start;
           gap: 8px;
           margin-bottom: 8px;
         }
-        .item-nome { font-weight: 700; font-size: 15px; }
+        .item-nome { font-weight: 700; font-size: 14px; line-height: 1.35; }
         .qtd-badge {
           background: rgba(52, 211, 153, 0.14);
           color: #34d399;
@@ -849,7 +867,9 @@ async def estoque_mini_app():
           window.Telegram.WebApp.expand();
         }
 
-        let localAtual = "canoas";
+        const params = new URLSearchParams(window.location.search);
+        const paramLocal = (params.get("local") || "").toLowerCase();
+        let localAtual = (paramLocal === "mgo" || paramLocal === "canoas") ? paramLocal : "canoas";
         let estoqueCache = { canoas: [], mgo: [] };
 
         function fmtBRL(v) {
@@ -868,7 +888,7 @@ async def estoque_mini_app():
         async function carregar() {
           const res = await fetch("/api/estoque");
           estoqueCache = await res.json();
-          render();
+          selecionarLocal(localAtual);
         }
 
         function render() {
@@ -890,8 +910,8 @@ async def estoque_mini_app():
                 <div class="qtd-badge">Qtd: ${item.quantidade}</div>
               </div>
               <div class="linha">Preço de compra: <strong>${fmtBRL(item.preco_compra)}</strong></div>
-              <div class="linha">Preço médio no ML: <span></span></div>
-              <div class="linha">Quanto ganharia vendendo: <span></span></div>
+              <div class="linha">Preço médio no ML: <span>${item.preco_medio_ml ? fmtBRL(item.preco_medio_ml) : ""}</span></div>
+              <div class="linha">Quanto ganharia vendendo: <span>${item.ganho_estimado_venda ? fmtBRL(item.ganho_estimado_venda) : ""}</span></div>
               <div class="acoes">
                 <button class="btn-sm" onclick="baixarUm('${item.id}')">-1 (venda)</button>
                 <button class="btn-sm btn-del" onclick="removerItem('${item.id}')">Remover</button>
@@ -1096,6 +1116,7 @@ async def telegram_webhook(request: Request):
         await _enviar_telegram(
             chat_id,
             f"ID do canal detectado: {forward_chat.get('id')}\nColoque isso em TELEGRAM_CHANNEL_ID no Render.",
+            reply_markup=_teclado_fixo_estoque(),
         )
         return {"ok": True}
 
@@ -1108,8 +1129,7 @@ async def telegram_webhook(request: Request):
     if partes_cmd in ("/start", "/estoque"):
         msg = (
             "Green Edge ativo!\n\n"
-            "Comandos:\n"
-            "/estoque - Abre o painel de estoque (Canoas / MGO)\n"
+            "Use os botões abaixo ou comandos:\n"
             f"/faixa <min> <max> - Ajusta faixa (atual: R$ {CONFIG_FILTRO['preco_min']:.2f} a R$ {CONFIG_FILTRO['preco_max']:.2f})\n"
             "/blacklist - Ver termos bloqueados\n"
             "/blacklist add <termo> - Bloquear produto/palavra\n"
@@ -1118,12 +1138,15 @@ async def telegram_webhook(request: Request):
             "/lucro <venda> <custo> [frete] - Simula lucro\n"
             "/dre - Ver resumo atual"
         )
-        teclado = {
+        teclado_inline = {
             "inline_keyboard": [
-                [{"text": "📦 Abrir Estoque (Canoas / MGO)", "web_app": {"url": f"{TUNNEL_URL}/estoque"}}]
+                [{"text": "📦 Canoas", "web_app": {"url": f"{TUNNEL_URL}/estoque?local=canoas"}},
+                 {"text": "📦 MGO", "web_app": {"url": f"{TUNNEL_URL}/estoque?local=mgo"}}],
+                [{"text": "📦 Abrir Estoque Completo", "web_app": {"url": f"{TUNNEL_URL}/estoque"}}],
             ]
         }
-        await _enviar_telegram(destino, msg, reply_markup=teclado)
+        await _enviar_telegram(destino, msg, reply_markup=teclado_inline)
+        await _enviar_telegram(destino, "Atalhos fixos ativados:", reply_markup=_teclado_fixo_estoque())
         return {"ok": True}
 
     elif partes_cmd == "/faixa":
@@ -1133,6 +1156,7 @@ async def telegram_webhook(request: Request):
                 destino,
                 f"Faixa atual de aviso: acima de R$ {CONFIG_FILTRO['preco_min']:.2f} e abaixo de R$ {CONFIG_FILTRO['preco_max']:.2f}\n"
                 "Para alterar: /faixa <min> <max> (ex: /faixa 80 600)",
+                reply_markup=_teclado_fixo_estoque(),
             )
             return {"ok": True}
 
@@ -1140,6 +1164,7 @@ async def telegram_webhook(request: Request):
             await _enviar_telegram(
                 destino,
                 "Use: /faixa <min> <max>\nEx: /faixa 80 600",
+                reply_markup=_teclado_fixo_estoque(),
             )
             return {"ok": True}
 
@@ -1147,11 +1172,11 @@ async def telegram_webhook(request: Request):
             novo_min = float(partes[1].replace(",", "."))
             novo_max = float(partes[2].replace(",", "."))
         except ValueError:
-            await _enviar_telegram(destino, "Valores inválidos. Ex: /faixa 80 600")
+            await _enviar_telegram(destino, "Valores inválidos. Ex: /faixa 80 600", reply_markup=_teclado_fixo_estoque())
             return {"ok": True}
 
         if novo_min < 0 or novo_max <= novo_min:
-            await _enviar_telegram(destino, "O valor máximo deve ser maior que o mínimo.")
+            await _enviar_telegram(destino, "O valor máximo deve ser maior que o mínimo.", reply_markup=_teclado_fixo_estoque())
             return {"ok": True}
 
         CONFIG_FILTRO["preco_min"] = novo_min
@@ -1159,6 +1184,7 @@ async def telegram_webhook(request: Request):
         await _enviar_telegram(
             destino,
             f"Faixa atualizada: avisar ofertas acima de R$ {novo_min:.2f} e abaixo de R$ {novo_max:.2f}.",
+            reply_markup=_teclado_fixo_estoque(),
         )
         return {"ok": True}
 
@@ -1172,6 +1198,7 @@ async def telegram_webhook(request: Request):
                 f"Blacklist atual ({len(itens_ordenados)} termos):\n{lista_str}\n\n"
                 "Adicionar: /blacklist add <termo>\n"
                 "Remover: /blacklist del <termo>",
+                reply_markup=_teclado_fixo_estoque(),
             )
             return {"ok": True}
 
@@ -1180,30 +1207,32 @@ async def telegram_webhook(request: Request):
             await _enviar_telegram(
                 destino,
                 "Use:\n/blacklist add <termo>\n/blacklist del <termo>",
+                reply_markup=_teclado_fixo_estoque(),
             )
             return {"ok": True}
 
         termo = partes[2].strip().lower()
         if acao in ("add", "adicionar", "+"):
             BLACKLIST_TERMOS.add(termo)
-            await _enviar_telegram(destino, f"Adicionado à blacklist: '{termo}'")
+            await _enviar_telegram(destino, f"Adicionado à blacklist: '{termo}'", reply_markup=_teclado_fixo_estoque())
         elif acao in ("del", "remover", "rm", "-"):
             if termo in BLACKLIST_TERMOS:
                 BLACKLIST_TERMOS.remove(termo)
-                await _enviar_telegram(destino, f"Removido da blacklist: '{termo}'")
+                await _enviar_telegram(destino, f"Removido da blacklist: '{termo}'", reply_markup=_teclado_fixo_estoque())
             else:
-                await _enviar_telegram(destino, f"Termo '{termo}' não estava na blacklist.")
+                await _enviar_telegram(destino, f"Termo '{termo}' não estava na blacklist.", reply_markup=_teclado_fixo_estoque())
         else:
             await _enviar_telegram(
                 destino,
                 "Ação inválida. Use /blacklist add <termo> ou /blacklist del <termo>.",
+                reply_markup=_teclado_fixo_estoque(),
             )
         return {"ok": True}
 
     elif partes_cmd == "/ofertas":
         ofertas = await _buscar_ofertas_filtradas()
         if not ofertas:
-            await _enviar_telegram(destino, "Nenhuma oferta encontrada.")
+            await _enviar_telegram(destino, "Nenhuma oferta encontrada.", reply_markup=_teclado_fixo_estoque())
             return {"ok": True}
 
         linhas = ["Ofertas:"]
@@ -1215,7 +1244,7 @@ async def telegram_webhook(request: Request):
                 f"Frete: R$ {item['frete_vendedor']:.2f}\n"
                 f"  Lucro líq.: R$ {item['lucro_liquido']:.2f} ({item['margem_percentual']:.1f}%)"
             )
-        await _enviar_telegram(destino, "\n".join(linhas))
+        await _enviar_telegram(destino, "\n".join(linhas), reply_markup=_teclado_fixo_estoque())
         return {"ok": True}
 
     elif partes_cmd == "/dre":
@@ -1229,7 +1258,7 @@ async def telegram_webhook(request: Request):
             f"Webhooks recebidos: {dre['webhooks_recebidos']}\n"
             f"OAuth ML conectado: {'Sim' if dre['oauth_conectado'] else 'Não'}"
         )
-        await _enviar_telegram(destino, msg)
+        await _enviar_telegram(destino, msg, reply_markup=_teclado_fixo_estoque())
         return {"ok": True}
 
     elif partes_cmd == "/lucro":
@@ -1238,6 +1267,7 @@ async def telegram_webhook(request: Request):
             await _enviar_telegram(
                 destino,
                 "Use: /lucro <venda> <custo> [frete]\nEx: /lucro 320 180 22",
+                reply_markup=_teclado_fixo_estoque(),
             )
             return {"ok": True}
 
@@ -1249,6 +1279,7 @@ async def telegram_webhook(request: Request):
             await _enviar_telegram(
                 destino,
                 "Valores inválidos. Ex: /lucro 320 180 22",
+                reply_markup=_teclado_fixo_estoque(),
             )
             return {"ok": True}
 
@@ -1267,8 +1298,12 @@ async def telegram_webhook(request: Request):
             f"Frete: R$ {res['frete_vendedor']:.2f}\n"
             f"Lucro líquido: R$ {res['lucro_liquido']:.2f} ({res['margem_percentual']:.1f}%)"
         )
-        await _enviar_telegram(destino, msg)
+        await _enviar_telegram(destino, msg, reply_markup=_teclado_fixo_estoque())
         return {"ok": True}
 
-    await _enviar_telegram(destino, "Comando não reconhecido. Digite /start para ver os comandos.")
+    await _enviar_telegram(
+        destino,
+        "Comando não reconhecido. Use os botões abaixo ou digite /start.",
+        reply_markup=_teclado_fixo_estoque(),
+    )
     return {"ok": True}
