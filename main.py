@@ -175,14 +175,14 @@ class AnaliseTextoOfertaRequest(BaseModel):
 
 
 class CriarItemEstoqueRequest(BaseModel):
-    local: str  # "canoas" ou "mgo"
+    local: str
     nome: str
     quantidade: int = 1
     preco_compra: float
 
 
 class BaixaVendaEstoqueRequest(BaseModel):
-    local: str  # "canoas" ou "mgo"
+    local: str
     item_id: str | None = None
     nome: str | None = None
     unidades: int = 1
@@ -211,7 +211,6 @@ async def _baixar_estoque_por_venda(
     nome: str | None = None,
     unidades: int = 1,
 ) -> dict:
-    """Função pronta para ser chamada automaticamente quando uma venda for confirmada."""
     local_limpo = (local or "").strip().lower()
     if local_limpo not in ("canoas", "mgo"):
         return {"ok": False, "erro": "Local inválido. Use 'canoas' ou 'mgo'."}
@@ -727,3 +726,549 @@ async def estoque_mini_app():
           border: 1px solid rgba(255, 255, 255, 0.08);
           border-radius: 12px;
           padding: 14px;
+          margin-bottom: 12px;
+        }
+        .form-title { font-size: 14px; font-weight: 700; margin-bottom: 10px; color: #34d399; }
+        .grid {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 8px;
+          margin-bottom: 10px;
+        }
+        .full { grid-column: 1 / -1; }
+        input, select {
+          width: 100%;
+          padding: 10px;
+          border-radius: 8px;
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          background: #0b110e;
+          color: #eef5f0;
+          font-size: 14px;
+        }
+        .btn-add {
+          width: 100%;
+          padding: 11px;
+          border: none;
+          border-radius: 8px;
+          background: #10b981;
+          color: #06120c;
+          font-weight: 700;
+          font-size: 14px;
+          cursor: pointer;
+        }
+        .item {
+          background: #121c17;
+          border: 1px solid rgba(255, 255, 255, 0.08);
+          border-radius: 12px;
+          padding: 13px;
+          margin-bottom: 10px;
+        }
+        .item-top {
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 8px;
+          margin-bottom: 8px;
+        }
+        .item-nome { font-weight: 700; font-size: 15px; }
+        .qtd-badge {
+          background: rgba(52, 211, 153, 0.14);
+          color: #34d399;
+          padding: 4px 10px;
+          border-radius: 999px;
+          font-size: 12px;
+          font-weight: 700;
+          white-space: nowrap;
+        }
+        .linha {
+          font-size: 13px;
+          color: #c3d4ca;
+          margin-bottom: 4px;
+        }
+        .acoes {
+          display: flex;
+          gap: 8px;
+          margin-top: 10px;
+        }
+        .btn-sm {
+          flex: 1;
+          padding: 8px;
+          border-radius: 8px;
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          background: #18251e;
+          color: #eef5f0;
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        .btn-del {
+          background: rgba(239, 68, 68, 0.14);
+          color: #fca5a5;
+          border-color: rgba(239, 68, 68, 0.35);
+        }
+        .vazio {
+          text-align: center;
+          color: #8da397;
+          padding: 24px 12px;
+          font-size: 14px;
+        }
+      </style>
+    </head>
+    <body>
+      <div class="topbar">
+        <div>
+          <h1>Estoque</h1>
+          <div class="sub" id="resumo-topo">Carregando...</div>
+        </div>
+      </div>
+
+      <div class="tabs">
+        <button class="tab active" id="tab-canoas" onclick="selecionarLocal('canoas')">Estoque Canoas</button>
+        <button class="tab" id="tab-mgo" onclick="selecionarLocal('mgo')">Estoque MGO</button>
+      </div>
+
+      <div class="card">
+        <div class="form-title">+ Adicionar produto</div>
+        <div class="grid">
+          <input class="full" id="nome" type="text" placeholder="Nome do produto" />
+          <input id="qtd" type="number" min="1" step="1" value="1" placeholder="Qtd" />
+          <input id="preco" type="number" min="0" step="0.01" placeholder="Preço compra (R$)" />
+          <select class="full" id="local-select">
+            <option value="canoas">Estoque Canoas</option>
+            <option value="mgo">Estoque MGO</option>
+          </select>
+        </div>
+        <button class="btn-add" onclick="adicionarItem()">Salvar no estoque</button>
+      </div>
+
+      <div id="lista-itens"></div>
+
+      <script>
+        if (window.Telegram && window.Telegram.WebApp) {
+          window.Telegram.WebApp.ready();
+          window.Telegram.WebApp.expand();
+        }
+
+        let localAtual = "canoas";
+        let estoqueCache = { canoas: [], mgo: [] };
+
+        function fmtBRL(v) {
+          const n = Number(v || 0);
+          return "R$ " + n.toFixed(2).replace(".", ",");
+        }
+
+        function selecionarLocal(loc) {
+          localAtual = loc;
+          document.getElementById("local-select").value = loc;
+          document.getElementById("tab-canoas").classList.toggle("active", loc === "canoas");
+          document.getElementById("tab-mgo").classList.toggle("active", loc === "mgo");
+          render();
+        }
+
+        async function carregar() {
+          const res = await fetch("/api/estoque");
+          estoqueCache = await res.json();
+          render();
+        }
+
+        function render() {
+          const itens = estoqueCache[localAtual] || [];
+          const totalUnidades = itens.reduce((acc, i) => acc + Number(i.quantidade || 0), 0);
+          document.getElementById("resumo-topo").textContent =
+            `${localAtual === "canoas" ? "Canoas" : "MGO"}: ${itens.length} produto(s) · ${totalUnidades} un.`;
+
+          const box = document.getElementById("lista-itens");
+          if (!itens.length) {
+            box.innerHTML = '<div class="vazio">Nenhum produto neste estoque.</div>';
+            return;
+          }
+
+          box.innerHTML = itens.map((item) => `
+            <div class="item">
+              <div class="item-top">
+                <div class="item-nome">${item.nome}</div>
+                <div class="qtd-badge">Qtd: ${item.quantidade}</div>
+              </div>
+              <div class="linha">Preço de compra: <strong>${fmtBRL(item.preco_compra)}</strong></div>
+              <div class="linha">Preço médio no ML: <span></span></div>
+              <div class="linha">Quanto ganharia vendendo: <span></span></div>
+              <div class="acoes">
+                <button class="btn-sm" onclick="baixarUm('${item.id}')">-1 (venda)</button>
+                <button class="btn-sm btn-del" onclick="removerItem('${item.id}')">Remover</button>
+              </div>
+            </div>
+          `).join("");
+        }
+
+        async function adicionarItem() {
+          const nome = document.getElementById("nome").value.trim();
+          const quantidade = parseInt(document.getElementById("qtd").value || "1", 10);
+          const preco_compra = parseFloat((document.getElementById("preco").value || "0").replace(",", "."));
+          const local = document.getElementById("local-select").value;
+
+          if (!nome || isNaN(preco_compra)) return;
+
+          await fetch("/api/estoque", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ local, nome, quantidade: isNaN(quantidade) ? 1 : quantidade, preco_compra })
+          });
+
+          document.getElementById("nome").value = "";
+          document.getElementById("preco").value = "";
+          document.getElementById("qtd").value = "1";
+          localAtual = local;
+          selecionarLocal(local);
+          await carregar();
+        }
+
+        async function baixarUm(itemId) {
+          await fetch("/api/estoque/baixar-venda", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ local: localAtual, item_id: itemId, unidades: 1 })
+          });
+          await carregar();
+        }
+
+        async function removerItem(itemId) {
+          await fetch(`/api/estoque/${localAtual}/${itemId}`, { method: "DELETE" });
+          await carregar();
+        }
+
+        carregar();
+      </script>
+    </body>
+    </html>
+    """
+    return HTMLResponse(content=html)
+
+
+@app.get("/api/estoque")
+async def get_estoque():
+    async with ESTOQUE_LOCK:
+        return _carregar_estoque_sync()
+
+
+@app.post("/api/estoque")
+async def post_estoque(dados: CriarItemEstoqueRequest):
+    local_limpo = (dados.local or "").strip().lower()
+    if local_limpo not in ("canoas", "mgo"):
+        return JSONResponse(status_code=400, content={"ok": False, "error": "Local deve ser 'canoas' ou 'mgo'."})
+
+    nome_limpo = (dados.nome or "").strip()
+    if not nome_limpo:
+        return JSONResponse(status_code=400, content={"ok": False, "error": "Nome obrigatório."})
+
+    novo_item = {
+        "id": f"{local_limpo}_{int(time.time() * 1000)}_{len(_carregar_estoque_sync()[local_limpo])}",
+        "nome": nome_limpo,
+        "quantidade": max(1, int(dados.quantidade)),
+        "preco_compra": round(float(dados.preco_compra), 2),
+        "preco_medio_ml": None,
+        "ganho_estimado_venda": None,
+    }
+
+    async with ESTOQUE_LOCK:
+        dados_atuais = _carregar_estoque_sync()
+        dados_atuais[local_limpo].append(novo_item)
+        _salvar_estoque_sync(dados_atuais)
+
+    return {"ok": True, "item": novo_item}
+
+
+@app.post("/api/estoque/baixar-venda")
+async def post_baixar_venda(dados: BaixaVendaEstoqueRequest):
+    res = await _baixar_estoque_por_venda(
+        local=dados.local,
+        item_id=dados.item_id,
+        nome=dados.nome,
+        unidades=dados.unidades,
+    )
+    if not res.get("ok"):
+        return JSONResponse(status_code=400, content=res)
+    return res
+
+
+@app.delete("/api/estoque/{local}/{item_id}")
+async def delete_estoque_item(local: str, item_id: str):
+    local_limpo = (local or "").strip().lower()
+    if local_limpo not in ("canoas", "mgo"):
+        return JSONResponse(status_code=400, content={"ok": False, "error": "Local inválido."})
+
+    async with ESTOQUE_LOCK:
+        dados_atuais = _carregar_estoque_sync()
+        antes = len(dados_atuais[local_limpo])
+        dados_atuais[local_limpo] = [i for i in dados_atuais[local_limpo] if i.get("id") != item_id]
+        if len(dados_atuais[local_limpo]) == antes:
+            return JSONResponse(status_code=404, content={"ok": False, "error": "Item não encontrado."})
+        _salvar_estoque_sync(dados_atuais)
+
+    return {"ok": True}
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon():
+    return Response(status_code=204)
+
+
+@app.get("/robots.txt", include_in_schema=False)
+async def robots():
+    return Response(content="User-agent: *\nDisallow: /\n", media_type="text/plain")
+
+
+@app.get("/callback")
+async def oauth_callback(
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+):
+    if error:
+        return JSONResponse(status_code=400, content={"ok": False, "error": error})
+    if not code:
+        return JSONResponse(
+            status_code=400,
+            content={"ok": False, "error": "Parâmetro 'code' ausente na URL de callback"},
+        )
+
+    TOKENS["last_auth_code"] = code
+    TOKENS["last_state"] = state
+    return {
+        "ok": True,
+        "message": "Código OAuth recebido com sucesso.",
+        "state": state,
+    }
+
+
+@app.post("/webhook")
+async def ml_webhook(request: Request):
+    payload = await request.json()
+    EVENTS.append(payload)
+    return {"ok": True, "received": len(EVENTS)}
+
+
+@app.post("/api/calcular-lucro")
+async def calcular_lucro(dados: CalculoLucroRequest):
+    return _calcular_lucro_dict(dados)
+
+
+@app.get("/api/ofertas")
+async def listar_ofertas():
+    ofertas = await _buscar_ofertas_filtradas()
+    return {
+        "filtro": f"{CONFIG_FILTRO['preco_min']} < preco < {CONFIG_FILTRO['preco_max']}",
+        "total": len(ofertas),
+        "ofertas": ofertas,
+    }
+
+
+@app.post("/api/analisar-oferta-texto")
+async def analisar_oferta_texto(dados: AnaliseTextoOfertaRequest):
+    return _analisar_texto_dict(dados)
+
+
+@app.get("/api/dre-resumo")
+async def dre_resumo():
+    return _dre_resumo_dict()
+
+
+@app.post("/telegram/webhook")
+async def telegram_webhook(request: Request):
+    data = await request.json()
+    message = (
+        data.get("message")
+        or data.get("edited_message")
+        or data.get("channel_post")
+        or data.get("edited_channel_post")
+    )
+    if not message:
+        return {"ok": True}
+
+    chat = message.get("chat") or {}
+    chat_id = chat.get("id")
+    texto = (message.get("text") or "").strip()
+
+    if not chat_id or not texto:
+        return {"ok": True}
+
+    forward_chat = message.get("forward_from_chat")
+    if forward_chat and forward_chat.get("id"):
+        await _enviar_telegram(
+            chat_id,
+            f"ID do canal detectado: {forward_chat.get('id')}\nColoque isso em TELEGRAM_CHANNEL_ID no Render.",
+        )
+        return {"ok": True}
+
+    if not _canal_autorizado(chat_id):
+        return {"ok": True}
+
+    destino = TELEGRAM_CHANNEL_ID or chat_id
+    partes_cmd = texto.split()[0].lower().split("@")[0] if texto.split() else ""
+
+    if partes_cmd in ("/start", "/estoque"):
+        msg = (
+            "Green Edge ativo!\n\n"
+            "Comandos:\n"
+            "/estoque - Abre o painel de estoque (Canoas / MGO)\n"
+            f"/faixa <min> <max> - Ajusta faixa (atual: R$ {CONFIG_FILTRO['preco_min']:.2f} a R$ {CONFIG_FILTRO['preco_max']:.2f})\n"
+            "/blacklist - Ver termos bloqueados\n"
+            "/blacklist add <termo> - Bloquear produto/palavra\n"
+            "/blacklist del <termo> - Remover da blacklist\n"
+            "/ofertas - Lista ofertas filtradas\n"
+            "/lucro <venda> <custo> [frete] - Simula lucro\n"
+            "/dre - Ver resumo atual"
+        )
+        teclado = {
+            "inline_keyboard": [
+                [{"text": "📦 Abrir Estoque (Canoas / MGO)", "web_app": {"url": f"{TUNNEL_URL}/estoque"}}]
+            ]
+        }
+        await _enviar_telegram(destino, msg, reply_markup=teclado)
+        return {"ok": True}
+
+    elif partes_cmd == "/faixa":
+        partes = texto.split()
+        if len(partes) == 1:
+            await _enviar_telegram(
+                destino,
+                f"Faixa atual de aviso: acima de R$ {CONFIG_FILTRO['preco_min']:.2f} e abaixo de R$ {CONFIG_FILTRO['preco_max']:.2f}\n"
+                "Para alterar: /faixa <min> <max> (ex: /faixa 80 600)",
+            )
+            return {"ok": True}
+
+        if len(partes) < 3:
+            await _enviar_telegram(
+                destino,
+                "Use: /faixa <min> <max>\nEx: /faixa 80 600",
+            )
+            return {"ok": True}
+
+        try:
+            novo_min = float(partes[1].replace(",", "."))
+            novo_max = float(partes[2].replace(",", "."))
+        except ValueError:
+            await _enviar_telegram(destino, "Valores inválidos. Ex: /faixa 80 600")
+            return {"ok": True}
+
+        if novo_min < 0 or novo_max <= novo_min:
+            await _enviar_telegram(destino, "O valor máximo deve ser maior que o mínimo.")
+            return {"ok": True}
+
+        CONFIG_FILTRO["preco_min"] = novo_min
+        CONFIG_FILTRO["preco_max"] = novo_max
+        await _enviar_telegram(
+            destino,
+            f"Faixa atualizada: avisar ofertas acima de R$ {novo_min:.2f} e abaixo de R$ {novo_max:.2f}.",
+        )
+        return {"ok": True}
+
+    elif partes_cmd == "/blacklist":
+        partes = texto.split(maxsplit=2)
+        if len(partes) == 1:
+            itens_ordenados = sorted(BLACKLIST_TERMOS)
+            lista_str = ", ".join(itens_ordenados) if itens_ordenados else "(vazia)"
+            await _enviar_telegram(
+                destino,
+                f"Blacklist atual ({len(itens_ordenados)} termos):\n{lista_str}\n\n"
+                "Adicionar: /blacklist add <termo>\n"
+                "Remover: /blacklist del <termo>",
+            )
+            return {"ok": True}
+
+        acao = partes[1].lower()
+        if len(partes) < 3 or not partes[2].strip():
+            await _enviar_telegram(
+                destino,
+                "Use:\n/blacklist add <termo>\n/blacklist del <termo>",
+            )
+            return {"ok": True}
+
+        termo = partes[2].strip().lower()
+        if acao in ("add", "adicionar", "+"):
+            BLACKLIST_TERMOS.add(termo)
+            await _enviar_telegram(destino, f"Adicionado à blacklist: '{termo}'")
+        elif acao in ("del", "remover", "rm", "-"):
+            if termo in BLACKLIST_TERMOS:
+                BLACKLIST_TERMOS.remove(termo)
+                await _enviar_telegram(destino, f"Removido da blacklist: '{termo}'")
+            else:
+                await _enviar_telegram(destino, f"Termo '{termo}' não estava na blacklist.")
+        else:
+            await _enviar_telegram(
+                destino,
+                "Ação inválida. Use /blacklist add <termo> ou /blacklist del <termo>.",
+            )
+        return {"ok": True}
+
+    elif partes_cmd == "/ofertas":
+        ofertas = await _buscar_ofertas_filtradas()
+        if not ofertas:
+            await _enviar_telegram(destino, "Nenhuma oferta encontrada.")
+            return {"ok": True}
+
+        linhas = ["Ofertas:"]
+        for item in ofertas:
+            linhas.append(
+                f"\n• {item['titulo']} ({item['categoria']})\n"
+                f"  Venda: R$ {item['preco_venda']:.2f} | Custo: R$ {item['custo_produto']:.2f}\n"
+                f"  Comissão ({item['taxa_ml_percentual']:.1f}%): R$ {item['comissao_ml']:.2f} | "
+                f"Frete: R$ {item['frete_vendedor']:.2f}\n"
+                f"  Lucro líq.: R$ {item['lucro_liquido']:.2f} ({item['margem_percentual']:.1f}%)"
+            )
+        await _enviar_telegram(destino, "\n".join(linhas))
+        return {"ok": True}
+
+    elif partes_cmd == "/dre":
+        dre = _dre_resumo_dict()
+        msg = (
+            "Resumo DRE\n"
+            f"Receita bruta: R$ {dre['receita_bruta']:.2f}\n"
+            f"Deduções (taxas/frete): R$ {dre['deducoes_taxas_frete']:.2f}\n"
+            f"CMV: R$ {dre['cmv_custo_produtos']:.2f}\n"
+            f"Resultado líquido: R$ {dre['resultado_liquido']:.2f}\n"
+            f"Webhooks recebidos: {dre['webhooks_recebidos']}\n"
+            f"OAuth ML conectado: {'Sim' if dre['oauth_conectado'] else 'Não'}"
+        )
+        await _enviar_telegram(destino, msg)
+        return {"ok": True}
+
+    elif partes_cmd == "/lucro":
+        partes = texto.split()
+        if len(partes) < 3:
+            await _enviar_telegram(
+                destino,
+                "Use: /lucro <venda> <custo> [frete]\nEx: /lucro 320 180 22",
+            )
+            return {"ok": True}
+
+        try:
+            venda = float(partes[1].replace(",", "."))
+            custo = float(partes[2].replace(",", "."))
+            frete = float(partes[3].replace(",", ".")) if len(partes) >= 4 else None
+        except ValueError:
+            await _enviar_telegram(
+                destino,
+                "Valores inválidos. Ex: /lucro 320 180 22",
+            )
+            return {"ok": True}
+
+        res = _calcular_lucro_dict(
+            CalculoLucroRequest(
+                preco_venda=venda,
+                custo_produto=custo,
+                frete_vendedor=frete,
+            )
+        )
+        msg = (
+            f"Simulação ({res['categoria']})\n"
+            f"Venda: R$ {res['preco_venda']:.2f}\n"
+            f"Custo: R$ {res['custo_produto']:.2f}\n"
+            f"Comissão ({res['taxa_ml_percentual']:.1f}%): R$ {res['comissao_ml']:.2f}\n"
+            f"Frete: R$ {res['frete_vendedor']:.2f}\n"
+            f"Lucro líquido: R$ {res['lucro_liquido']:.2f} ({res['margem_percentual']:.1f}%)"
+        )
+        await _enviar_telegram(destino, msg)
+        return {"ok": True}
+
+    await _enviar_telegram(destino, "Comando não reconhecido. Digite /start para ver os comandos.")
+    return {"ok": True}
