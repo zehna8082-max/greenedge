@@ -1,0 +1,536 @@
+{
+  "canoas": [
+    {
+      "id": "canoas_1_1",
+      "nome": "Smart TV 50\" Philips 4K 50PUG7300 Bluetooth HDR Dolby Atmos HDMI USB Wi-Fi",
+      "quantidade": 0,
+      "preco_compra": 1445.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_2",
+      "nome": "Smart TV AOC 50\" DLED 4K UHD Roku TV - 50U7066/78G",
+      "quantidade": 0,
+      "preco_compra": 1516.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_3",
+      "nome": "Processador AMD Ryzen 7 5800X3D, 3.4GHz (4.5GHz Max Turbo), Cache 100MB, 8 Núcleos, 16 Threads, AM4, Sem Vídeo Integrado - 100-100000651POF",
+      "quantidade": 1,
+      "preco_compra": 1720.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_4",
+      "nome": "Placa-mãe Asus p/AMD AM4 B550M-Plus TUF Gaming 4xDDR4 mATX 90MB14A0-C1BAY0",
+      "quantidade": 1,
+      "preco_compra": 564.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_5",
+      "nome": "Monitor AOC 27\" 120Hz 1ms Gaming IPS Adaptive-Sync 27B35H",
+      "quantidade": 1,
+      "preco_compra": 426.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_6",
+      "nome": "Monitor Gamer 27\" Acer Nitro KG3 com Tela Full HD 120Hz IPS Resposta de 1ms VRB Tecnologia Adaptive Sync Game Mode Proteção Visual AcerVisionCare Design ZeroFrame Entradas HDMI e VGA KG273 G0bi",
+      "quantidade": 0,
+      "preco_compra": 449.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_7",
+      "nome": "Monitor Gamer AOC AGON G50 24\" 144Hz 0,5ms IPS HDR10 G-SYNC 24G50F",
+      "quantidade": 1,
+      "preco_compra": 318.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_8",
+      "nome": "Fonte Rise Mode Elektra 650w Rm-psu-elk-650-b Para Pc Preto",
+      "quantidade": 1,
+      "preco_compra": 168.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_9",
+      "nome": "Fone de Ouvido Bluetooth 5.0 JBL ALE 510",
+      "quantidade": 1,
+      "preco_compra": 36.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_10",
+      "nome": "Fone De Ouvido Sem Fio HAVIT H630BT Headphone Gamer Bluetooth 5.3 Multiponto On-ear 55h",
+      "quantidade": 2,
+      "preco_compra": 75.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_11",
+      "nome": "Headset Gamer Havit H2232d, RGB, com Microfone, Falante de 50mm",
+      "quantidade": 4,
+      "preco_compra": 60.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_12",
+      "nome": "Mouse Gamer XT Racer Rush XTM-210, RGB, 7200DPI, 1ms, Sensor SPCP-A725F, Profissional, Preto - XTM-210",
+      "quantidade": 5,
+      "preco_compra": 20.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_13",
+      "nome": "Mercusys MC510 Câmera de Segurança Wi-Fi Externa 2K 3MP, Rotação 360°, Visão Noturna Colorida, Detecção de Pessoas e Rastreamento de Movimento, IP65, Áudio Bidirecional, Alexa e MicroSD até 512 GB",
+      "quantidade": 1,
+      "preco_compra": 42.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_14",
+      "nome": "Impressora multifuncional cor Epson EcoTank L3250 Bivolt",
+      "quantidade": 0,
+      "preco_compra": 614.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_15",
+      "nome": "Robô Aspirador Robot W90 Varre Aspira E Passa Pano 30w Wap Cor Preto 127/220v",
+      "quantidade": 0,
+      "preco_compra": 157.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_16",
+      "nome": "Vevshao a12 projetor mini portátil led vídeo android 13 wifi 6 espelho smartphone para 1080p 4k vídeo projetor de cinema em casa",
+      "quantidade": 3,
+      "preco_compra": 255.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_17",
+      "nome": "fone sy-916/P47",
+      "quantidade": 1,
+      "preco_compra": 35.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_18",
+      "nome": "Smartphone Motorola Moto G35 5g 128gb Grafite",
+      "quantidade": 0,
+      "preco_compra": 809.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_19",
+      "nome": "Smart TV Semp 50\" LED Full HD Roku TV 50S42R",
+      "quantidade": 1,
+      "preco_compra": 1515.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_20",
+      "nome": "Amazon Echo Dot de 5ª geração (2022), na cor branca (Glacier White).",
+      "quantidade": 1,
+      "preco_compra": 250.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_21",
+      "nome": "Smart TV SEMP 32\" Full HD Roku TV - 32S42R",
+      "quantidade": 1,
+      "preco_compra": 690.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_22",
+      "nome": "Impressora Epson L1250 Tanque de Tinta, Colorida, Ecotank, Wi-Fi, Preto, Bivolt",
+      "quantidade": 1,
+      "preco_compra": 675.0,
+      "bloco_planilha": "TECH",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_23",
+      "nome": "Aparelho de Jantar Tramontina Aura em Porcelana Decorada 20 Peças",
+      "quantidade": 1,
+      "preco_compra": 171.0,
+      "bloco_planilha": "cozinha",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_24",
+      "nome": "Cafeteira 2 em 1 Coffee To Go Oster 600ml 110V",
+      "quantidade": 1,
+      "preco_compra": 50.0,
+      "bloco_planilha": "cozinha",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_25",
+      "nome": "Cafeteira Elétrica Electrolux 30 Xícaras Experience Programável com Timer Cor Inox Preta (ECM25)",
+      "quantidade": 1,
+      "preco_compra": 118.0,
+      "bloco_planilha": "cozinha",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_26",
+      "nome": "Cafeteira Elétrica Electrolux 30 Xícaras Experience Programável com Timer Cor Inox Preta (ECM25) 110V",
+      "quantidade": 1,
+      "preco_compra": 69.0,
+      "bloco_planilha": "cozinha",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_27",
+      "nome": "Cafeteira Cápsulas MiniQool Vermelha 220V",
+      "quantidade": 1,
+      "preco_compra": 150.0,
+      "bloco_planilha": "cozinha",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_28",
+      "nome": "Britânia Panificadora, Multipane, 550W, Branco, 110v, Metal e Plástico",
+      "quantidade": 1,
+      "preco_compra": 280.0,
+      "bloco_planilha": "cozinha",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_29",
+      "nome": "Batedeira Planetária Turbo Power Plus Bbp760p Britânia Preto 60 220v",
+      "quantidade": 1,
+      "preco_compra": 160.0,
+      "bloco_planilha": "cozinha",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_30",
+      "nome": "WAP Air Fryer Prosdócimo AF01 4,5L com Visor e Luz 220V",
+      "quantidade": 1,
+      "preco_compra": 155.0,
+      "bloco_planilha": "cozinha",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_31",
+      "nome": "Fritadeira Elétrica Sem Óleo Air Fryer 5.5L Gaabor Jumbo Family 1400w 127V ou 220V Vintage",
+      "quantidade": 1,
+      "preco_compra": 128.0,
+      "bloco_planilha": "cozinha",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_32",
+      "nome": "Fritadeira Air Fryer Dako 5 Litros Preto/inox Com Painel Analógico E Potência De 1700w 127v",
+      "quantidade": 0,
+      "preco_compra": 155.0,
+      "bloco_planilha": "cozinha",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_33",
+      "nome": "BRITANIA 4.2L AIRFRYER BFR36A 127V",
+      "quantidade": 2,
+      "preco_compra": 151.0,
+      "bloco_planilha": "cozinha",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_34",
+      "nome": "Air Fryer Oven Philco 11L 8 Funções Visor 1800W PAF11B",
+      "quantidade": 1,
+      "preco_compra": 256.0,
+      "bloco_planilha": "cozinha",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_35",
+      "nome": "Fritadeira Elétrica Air Fryer Pro Home Style PRO, 100% Digital, Com Visor, 8L, 110V, Preto e Inox, PH-AF-SP1700WS8LS110D",
+      "quantidade": 2,
+      "preco_compra": 164.0,
+      "bloco_planilha": "cozinha",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_36",
+      "nome": "Conjunto de Talheres 24 Peças em Aço Inoxidável POLISHED CUTTLERY SET",
+      "quantidade": 1,
+      "preco_compra": 25.0,
+      "bloco_planilha": "cozinha",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_37",
+      "nome": "Chaleira Elétrica Com Auto Desligamento Automático Após Fervura Jarra Inox Best 2 Litros Top",
+      "quantidade": 4,
+      "preco_compra": 20.0,
+      "bloco_planilha": "cozinha",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_38",
+      "nome": "Liquidificador Electrolux 1300w 3.2l Triforce Ebl1300 Preto",
+      "quantidade": 1,
+      "preco_compra": 107.0,
+      "bloco_planilha": "cozinha",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_39",
+      "nome": "Serra Circular Elétrica Wap Esc 1500 Com Guia Laser E 1500w De Potência Laranja/preto 127v",
+      "quantidade": 0,
+      "preco_compra": 178.0,
+      "bloco_planilha": "ferramentas",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_40",
+      "nome": "Lavadora de Alta Pressão Kärcher Compacta 1.500 PSI 1400W 300L/h com Aplicador de Detergente e Lança Regulável 127v",
+      "quantidade": 1,
+      "preco_compra": 202.0,
+      "bloco_planilha": "ferramentas",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_41",
+      "nome": "MONDIAL Micro Retífica, Vermelho/Preto, 180W, 110V - FMR-02",
+      "quantidade": 1,
+      "preco_compra": 122.0,
+      "bloco_planilha": "ferramentas",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_42",
+      "nome": "Esmerilhadeira angular Bosch GWS 850 de 4 1/2\" 850W 220V",
+      "quantidade": 3,
+      "preco_compra": 223.0,
+      "bloco_planilha": "ferramentas",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_43",
+      "nome": "Lixadeira de Cinta WAP WF LC01, 117V Velocidade de 300 m/min, Base de 76 x 120 mm",
+      "quantidade": 1,
+      "preco_compra": 102.0,
+      "bloco_planilha": "ferramentas",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_44",
+      "nome": "Electrolux Aspirador Água e Pó Compacto AWD01 1400W Função Sopro 127VElectrolux Aspirador Água e Pó Compacto AWD01 1400W Função Sopro 127V | Capacidade total 18L aspira sólidos líquidos protetor térmico alcance de 5,9m rodas 360° filtragem acessórios inclusos",
+      "quantidade": 1,
+      "preco_compra": 143.0,
+      "bloco_planilha": "ferramentas",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_45",
+      "nome": "Britânia Aspirador de Pó Vertical 2 em 1 1400W BAS1450A 127V Azul",
+      "quantidade": 1,
+      "preco_compra": 69.0,
+      "bloco_planilha": "ferramentas",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_46",
+      "nome": "WAP Serra Sabre Elétrica WF SA01 1200W 2800GPM 220V | Curso de 20mm, punho giratório",
+      "quantidade": 1,
+      "preco_compra": 155.0,
+      "bloco_planilha": "ferramentas",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_47",
+      "nome": "Parafusadeira Furadeira De Impacto Modelo Wf 700 Fe13 3/8'' 3mm Potência De 700w Wap 200V",
+      "quantidade": 1,
+      "preco_compra": 50.0,
+      "bloco_planilha": "ferramentas",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_48",
+      "nome": "WAP Aspirador de Pó e Água Barril GTW INOX 12, Compacto, 12 Litros, com Filtro Lavável, 160mbar 1400W 127V",
+      "quantidade": 1,
+      "preco_compra": 231.0,
+      "bloco_planilha": "ferramentas",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_49",
+      "nome": "Máquina de soldadura a arco portátil MMA300, soldador inversor de 220V com visor digital e acessórios,",
+      "quantidade": 1,
+      "preco_compra": 107.0,
+      "bloco_planilha": "ferramentas",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_50",
+      "nome": "Extratora Portátil Britânia 1,9l 1600w Bex20a 220v",
+      "quantidade": 0,
+      "preco_compra": 320.0,
+      "bloco_planilha": "ferramentas",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_51",
+      "nome": "Caixa Sanfonada para Ferramentas Tramontina MASTER com 5 gavetas e Alças Fixas Vermelha",
+      "quantidade": 10,
+      "preco_compra": 28.0,
+      "bloco_planilha": "ferramentas",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_52",
+      "nome": "Sanduicheira Elétrica Cadence San400 Preta Preto 220v",
+      "quantidade": 18,
+      "preco_compra": 39.0,
+      "bloco_planilha": "ferramentas",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_53",
+      "nome": "Box Display Pokémon ME06 Reinado Delta",
+      "quantidade": 1,
+      "preco_compra": 288.0,
+      "bloco_planilha": "etc",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_54",
+      "nome": "Pista Hot Wheels City Ataque da Cobra (Snake Spiral Attack, modelo JBM63)",
+      "quantidade": 0,
+      "preco_compra": 70.0,
+      "bloco_planilha": "etc",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_55",
+      "nome": "Multivitaminico com 19 Vitaminas & Minerais, De A a Z, STD, 30 Cápsulas rígidas • 30 doses",
+      "quantidade": 3,
+      "preco_compra": 8.0,
+      "bloco_planilha": "etc",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_56",
+      "nome": "Secador de Cabelo Taiff 2000W Black Ion Preto 220v",
+      "quantidade": 1,
+      "preco_compra": 162.0,
+      "bloco_planilha": "etc",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_57",
+      "nome": "Prancha Alisadora de cabelo nano titanium 450F Azul bivolt",
+      "quantidade": 1,
+      "preco_compra": 15.0,
+      "bloco_planilha": "etc",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_58",
+      "nome": "Ferro de Passar Roupa Mallory Jupiter Maxx 2 em 1 Vapor e Seco 1200W Base Antiaderente 127V",
+      "quantidade": 0,
+      "preco_compra": 27.0,
+      "bloco_planilha": "etc",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_59",
+      "nome": "Bike Ergométrica 8kg Fitness Treino musculação Academia 100kg com Painel Digital Squeeze",
+      "quantidade": 1,
+      "preco_compra": 273.0,
+      "bloco_planilha": "etc",
+      "preco_medio_ml": null,
+      "ganho_estimado_venda": null
+    },
+    {
+      "id": "canoas_1_60",
+      "nome": "MONDIAL Ventilador de mesa 30cm, 110V, Branco/Azul - V-30-6P",
