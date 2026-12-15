@@ -5,7 +5,9 @@ import os
 import re
 import time
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
@@ -21,7 +23,6 @@ INICIALIZADO_EM: float = 0.0
 BASE_DIR = Path(__file__).resolve().parent
 ESTOQUE_ENV = os.getenv("ESTOQUE_FILE_PATH", "estoque_data.json").strip()
 ESTOQUE_FILE = Path(ESTOQUE_ENV) if os.path.isabs(ESTOQUE_ENV) else (BASE_DIR / ESTOQUE_ENV)
-ESTOQUE_FALLBACK_FILE = BASE_DIR / "estoque_data_2.json"
 ESTOQUE_LOCK = asyncio.Lock()
 
 CONFIG_FILTRO = {
@@ -198,6 +199,7 @@ class CriarItemEstoqueRequest(BaseModel):
     nome: str
     quantidade: int = 1
     preco_compra: float
+    divisao: str = "Geral"
 
 
 class BaixaVendaEstoqueRequest(BaseModel):
@@ -207,43 +209,48 @@ class BaixaVendaEstoqueRequest(BaseModel):
     unidades: int = 1
 
 
+class ReporEstoqueRequest(BaseModel):
+    local: str
+    item_id: str
+    unidades: int = 1
+
+
 def _salvar_estoque_sync(dados: dict):
     ESTOQUE_FILE.parent.mkdir(parents=True, exist_ok=True)
     ESTOQUE_FILE.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def _ler_arquivo_estoque(path: Path) -> dict | None:
-    if not path.exists():
-        return None
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        canoas = raw.get("canoas") if isinstance(raw.get("canoas"), list) else []
-        mgo = raw.get("mgo") if isinstance(raw.get("mgo"), list) else []
-        return {"canoas": canoas, "mgo": mgo}
-    except Exception as e:
-        print(f"[ESTOQUE] Erro ao ler {path}: {e}", flush=True)
-        return None
+def _normalizar_dados_estoque(raw: dict) -> dict:
+    canoas = raw.get("canoas") if isinstance(raw.get("canoas"), list) else []
+    mgo = raw.get("mgo") if isinstance(raw.get("mgo"), list) else []
+    vendidos = raw.get("vendidos") if isinstance(raw.get("vendidos"), list) else []
+
+    for idx, item in enumerate(canoas):
+        if not item.get("divisao"):
+            item["divisao"] = item.get("bloco_planilha") or "Geral"
+        if not item.get("criado_em"):
+            item["criado_em"] = idx + 1
+
+    for idx, item in enumerate(mgo):
+        if not item.get("divisao"):
+            item["divisao"] = item.get("bloco_planilha") or "Geral"
+        if not item.get("criado_em"):
+            item["criado_em"] = idx + 1
+
+    return {"canoas": canoas, "mgo": mgo, "vendidos": vendidos}
 
 
 def _carregar_estoque_sync() -> dict:
-    padrao = {"canoas": [], "mgo": []}
-    principal = _ler_arquivo_estoque(ESTOQUE_FILE)
-    if principal is not None:
-        if principal["canoas"] or principal["mgo"]:
-            return principal
-        fallback = _ler_arquivo_estoque(ESTOQUE_FALLBACK_FILE)
-        if fallback and (fallback["canoas"] or fallback["mgo"]):
-            _salvar_estoque_sync(fallback)
-            return fallback
-        return principal
-
-    fallback = _ler_arquivo_estoque(ESTOQUE_FALLBACK_FILE)
-    if fallback is not None:
-        _salvar_estoque_sync(fallback)
-        return fallback
-
-    _salvar_estoque_sync(padrao)
-    return padrao
+    padrao = {"canoas": [], "mgo": [], "vendidos": []}
+    if not ESTOQUE_FILE.exists():
+        _salvar_estoque_sync(padrao)
+        return padrao
+    try:
+        raw = json.loads(ESTOQUE_FILE.read_text(encoding="utf-8"))
+        return _normalizar_dados_estoque(raw if isinstance(raw, dict) else {})
+    except Exception as e:
+        print(f"[ESTOQUE] Erro ao ler {ESTOQUE_FILE}: {e}", flush=True)
+        return padrao
 
 
 async def _baixar_estoque_por_venda(
@@ -273,10 +280,51 @@ async def _baixar_estoque_por_venda(
             return {"ok": False, "erro": "Produto não encontrado no estoque."}
 
         atual = int(lista[alvo].get("quantidade", 0))
+        qtd_real_vendida = min(atual, qtd_baixa)
         nova_qtd = max(0, atual - qtd_baixa)
         lista[alvo]["quantidade"] = nova_qtd
+
+        if qtd_real_vendida > 0:
+            agora_br = datetime.now(ZoneInfo("America/Sao_Paulo"))
+            dados["vendidos"].insert(
+                0,
+                {
+                    "venda_id": f"venda_{int(time.time() * 1000)}_{len(dados['vendidos'])}",
+                    "item_id": lista[alvo].get("id"),
+                    "nome": lista[alvo].get("nome"),
+                    "local": local_limpo,
+                    "divisao": lista[alvo].get("divisao") or lista[alvo].get("bloco_planilha") or "Geral",
+                    "unidades": qtd_real_vendida,
+                    "preco_compra": lista[alvo].get("preco_compra", 0.0),
+                    "vendido_em": int(time.time() * 1000),
+                    "data_hora": agora_br.strftime("%d/%m/%Y %H:%M"),
+                },
+            )
+
         _salvar_estoque_sync(dados)
-        return {"ok": True, "item": lista[alvo], "removido_auto": nova_qtd == 0}
+        return {
+            "ok": True,
+            "item": lista[alvo],
+            "sem_estoque": nova_qtd == 0,
+            "unidades_vendidas": qtd_real_vendida,
+        }
+
+
+async def _repor_estoque_item(local: str, item_id: str, unidades: int = 1) -> dict:
+    local_limpo = (local or "").strip().lower()
+    if local_limpo not in ("canoas", "mgo"):
+        return {"ok": False, "erro": "Local inválido."}
+
+    qtd_add = max(1, int(unidades))
+    async with ESTOQUE_LOCK:
+        dados = _carregar_estoque_sync()
+        for item in dados[local_limpo]:
+            if item.get("id") == item_id:
+                atual = int(item.get("quantidade", 0))
+                item["quantidade"] = atual + qtd_add
+                _salvar_estoque_sync(dados)
+                return {"ok": True, "item": item}
+        return {"ok": False, "erro": "Produto não encontrado."}
 
 
 def _regra_por_categoria(categoria: str) -> dict:
@@ -622,7 +670,8 @@ async def lifespan(app: FastAPI):
         print(
             f"[ESTOQUE] Arquivo={ESTOQUE_FILE} (existe={ESTOQUE_FILE.exists()}) | "
             f"Canoas={len(dados.get('canoas', []))} itens ({un_canoas} un.) | "
-            f"MGO={len(dados.get('mgo', []))} itens ({un_mgo} un.)",
+            f"MGO={len(dados.get('mgo', []))} itens ({un_mgo} un.) | "
+            f"Vendidos={len(dados.get('vendidos', []))}",
             flush=True,
         )
 
@@ -741,36 +790,76 @@ async def estoque_mini_app():
           color: #eef5f0;
           font-family: system-ui, -apple-system, sans-serif;
           padding: 16px;
-          padding-bottom: 48px;
+          padding-bottom: 54px;
         }
         .topbar {
           display: flex;
           align-items: center;
           justify-content: space-between;
-          margin-bottom: 14px;
+          gap: 8px;
+          margin-bottom: 12px;
         }
         h1 { font-size: 20px; }
-        .sub { font-size: 12px; color: #8da397; }
+        .sub { font-size: 12px; color: #8da397; margin-top: 2px; }
+        .btn-vendidos-top {
+          padding: 9px 12px;
+          border-radius: 10px;
+          border: 1px solid rgba(52, 211, 153, 0.35);
+          background: rgba(52, 211, 153, 0.12);
+          color: #34d399;
+          font-weight: 700;
+          font-size: 12px;
+          cursor: pointer;
+          white-space: nowrap;
+        }
+        .btn-vendidos-top.active {
+          background: #34d399;
+          color: #06120c;
+        }
         .tabs {
           display: grid;
-          grid-template-columns: 1fr 1fr;
+          grid-template-columns: 1fr 1fr 1fr;
           gap: 8px;
-          margin-bottom: 14px;
+          margin-bottom: 12px;
         }
         .tab {
-          padding: 11px;
+          padding: 10px 8px;
           border-radius: 10px;
           border: 1px solid rgba(52, 211, 153, 0.25);
           background: #121c17;
           color: #9fb3a8;
           font-weight: 700;
-          font-size: 14px;
+          font-size: 13px;
           cursor: pointer;
         }
         .tab.active {
           background: #10b981;
           color: #06120c;
           border-color: #10b981;
+        }
+        .div-bar {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+          margin-bottom: 12px;
+        }
+        .div-btn {
+          padding: 6px 11px;
+          border-radius: 999px;
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          background: #121c17;
+          color: #c3d4ca;
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        .div-btn.active {
+          background: rgba(52, 211, 153, 0.2);
+          color: #34d399;
+          border-color: #34d399;
+        }
+        .sort-row {
+          margin-bottom: 12px;
         }
         .card {
           background: #121c17;
@@ -819,7 +908,7 @@ async def estoque_mini_app():
           justify-content: space-between;
           align-items: flex-start;
           gap: 8px;
-          margin-bottom: 8px;
+          margin-bottom: 6px;
         }
         .item-nome { font-weight: 700; font-size: 14px; line-height: 1.35; }
         .qtd-badge {
@@ -830,6 +919,21 @@ async def estoque_mini_app():
           font-size: 12px;
           font-weight: 700;
           white-space: nowrap;
+        }
+        .qtd-badge.zero {
+          background: rgba(245, 158, 11, 0.16);
+          color: #fbbf24;
+        }
+        .tag-div {
+          display: inline-block;
+          font-size: 11px;
+          font-weight: 700;
+          color: #93c5fd;
+          background: rgba(59, 130, 246, 0.14);
+          border: 1px solid rgba(59, 130, 246, 0.28);
+          padding: 2px 8px;
+          border-radius: 999px;
+          margin-bottom: 8px;
         }
         .linha {
           font-size: 13px;
@@ -852,11 +956,6 @@ async def estoque_mini_app():
           font-weight: 600;
           cursor: pointer;
         }
-        .btn-del {
-          background: rgba(239, 68, 68, 0.14);
-          color: #fca5a5;
-          border-color: rgba(239, 68, 68, 0.35);
-        }
         .vazio {
           text-align: center;
           color: #8da397;
@@ -871,22 +970,41 @@ async def estoque_mini_app():
           <h1>Estoque</h1>
           <div class="sub" id="resumo-topo">Carregando...</div>
         </div>
+        <button class="btn-vendidos-top" id="btn-vendidos" onclick="selecionarGuia('vendidos')">Já vendidos (0)</button>
       </div>
 
       <div class="tabs">
-        <button class="tab active" id="tab-canoas" onclick="selecionarLocal('canoas')">Estoque Canoas</button>
-        <button class="tab" id="tab-mgo" onclick="selecionarLocal('mgo')">Estoque MGO</button>
+        <button class="tab active" id="tab-canoas" onclick="selecionarGuia('canoas')">Canoas</button>
+        <button class="tab" id="tab-mgo" onclick="selecionarGuia('mgo')">MGO</button>
+        <button class="tab" id="tab-sem-estoque" onclick="selecionarGuia('sem_estoque')">Sem estoque</button>
       </div>
 
-      <div class="card">
+      <div class="div-bar" id="div-bar"></div>
+
+      <div class="sort-row">
+        <select id="ordenacao" onchange="render()">
+          <option value="novos">Ordenar: Adições mais novas</option>
+          <option value="preco_asc">Ordenar: Preço menor → maior</option>
+          <option value="preco_desc">Ordenar: Preço maior → menor</option>
+        </select>
+      </div>
+
+      <div class="card" id="card-add">
         <div class="form-title">+ Adicionar produto</div>
         <div class="grid">
           <input class="full" id="nome" type="text" placeholder="Nome do produto" />
           <input id="qtd" type="number" min="1" step="1" value="1" placeholder="Qtd" />
           <input id="preco" type="number" min="0" step="0.01" placeholder="Preço compra (R$)" />
-          <select class="full" id="local-select">
+          <select id="local-select">
             <option value="canoas">Estoque Canoas</option>
             <option value="mgo">Estoque MGO</option>
+          </select>
+          <select id="divisao-select">
+            <option value="TECH">TECH</option>
+            <option value="cozinha">cozinha</option>
+            <option value="ferramentas">ferramentas</option>
+            <option value="etc">etc</option>
+            <option value="Geral">Geral</option>
           </select>
         </div>
         <button class="btn-add" onclick="adicionarItem()">Salvar no estoque</button>
@@ -902,55 +1020,161 @@ async def estoque_mini_app():
 
         const params = new URLSearchParams(window.location.search);
         const paramLocal = (params.get("local") || "").toLowerCase();
-        let localAtual = (paramLocal === "mgo" || paramLocal === "canoas") ? paramLocal : "canoas";
-        let estoqueCache = { canoas: [], mgo: [] };
+        let guiaAtual = (paramLocal === "mgo" || paramLocal === "canoas") ? paramLocal : "canoas";
+        let divisaoFiltro = "ALL";
+        let estoqueCache = { canoas: [], mgo: [], vendidos: [] };
 
         function fmtBRL(v) {
           const n = Number(v || 0);
           return "R$ " + n.toFixed(2).replace(".", ",");
         }
 
-        function selecionarLocal(loc) {
-          localAtual = loc;
-          document.getElementById("local-select").value = loc;
-          document.getElementById("tab-canoas").classList.toggle("active", loc === "canoas");
-          document.getElementById("tab-mgo").classList.toggle("active", loc === "mgo");
+        function obterDivisao(item) {
+          return String(item.divisao || item.bloco_planilha || "Geral").trim() || "Geral";
+        }
+
+        function selecionarGuia(guia) {
+          guiaAtual = guia;
+          if (guia === "canoas" || guia === "mgo") {
+            document.getElementById("local-select").value = guia;
+          }
+          document.getElementById("tab-canoas").classList.toggle("active", guia === "canoas");
+          document.getElementById("tab-mgo").classList.toggle("active", guia === "mgo");
+          document.getElementById("tab-sem-estoque").classList.toggle("active", guia === "sem_estoque");
+          document.getElementById("btn-vendidos").classList.toggle("active", guia === "vendidos");
+          document.getElementById("card-add").style.display = (guia === "vendidos") ? "none" : "block";
+          renderDivisoes();
           render();
+        }
+
+        function selecionarDivisao(div) {
+          divisaoFiltro = div;
+          renderDivisoes();
+          render();
+        }
+
+        function renderDivisoes() {
+          const todas = [
+            ...(estoqueCache.canoas || []),
+            ...(estoqueCache.mgo || []),
+            ...(estoqueCache.vendidos || []),
+          ];
+          const divsSet = new Set(["TECH", "cozinha", "ferramentas", "etc"]);
+          todas.forEach((it) => {
+            const d = obterDivisao(it);
+            if (d) divsSet.add(d);
+          });
+          const divs = ["ALL", ...Array.from(divsSet)];
+          const bar = document.getElementById("div-bar");
+          bar.innerHTML = divs.map((d) => {
+            const label = d === "ALL" ? "Todas divisões" : `#${d}`;
+            const active = divisaoFiltro === d ? "active" : "";
+            return `<button class="div-btn ${active}" onclick="selecionarDivisao('${d.replace(/'/g, "\\'")}')">${label}</button>`;
+          }).join("");
+        }
+
+        function ordenarLista(lista) {
+          const modo = document.getElementById("ordenacao").value;
+          const copia = [...lista];
+          if (modo === "preco_asc") {
+            copia.sort((a, b) => Number(a.preco_compra || 0) - Number(b.preco_compra || 0));
+          } else if (modo === "preco_desc") {
+            copia.sort((a, b) => Number(b.preco_compra || 0) - Number(a.preco_compra || 0));
+          } else {
+            copia.sort((a, b) => Number(b.criado_em || b.vendido_em || 0) - Number(a.criado_em || a.vendido_em || 0));
+          }
+          return copia;
         }
 
         async function carregar() {
           const res = await fetch("/api/estoque");
           estoqueCache = await res.json();
-          selecionarLocal(localAtual);
+          const totalVendidos = (estoqueCache.vendidos || []).reduce((acc, v) => acc + Number(v.unidades || 1), 0);
+          document.getElementById("btn-vendidos").textContent = `Já vendidos (${totalVendidos})`;
+          renderDivisoes();
+          selecionarGuia(guiaAtual);
         }
 
         function render() {
-          const itens = estoqueCache[localAtual] || [];
-          const totalUnidades = itens.reduce((acc, i) => acc + Number(i.quantidade || 0), 0);
-          document.getElementById("resumo-topo").textContent =
-            `${localAtual === "canoas" ? "Canoas" : "MGO"}: ${itens.length} produto(s) · ${totalUnidades} un.`;
-
           const box = document.getElementById("lista-itens");
-          if (!itens.length) {
-            box.innerHTML = '<div class="vazio">Nenhum produto neste estoque.</div>';
+
+          if (guiaAtual === "vendidos") {
+            let vendidos = (estoqueCache.vendidos || []).filter((v) => {
+              return divisaoFiltro === "ALL" || obterDivisao(v).toLowerCase() === divisaoFiltro.toLowerCase();
+            });
+            vendidos = ordenarLista(vendidos);
+            const unVendidas = vendidos.reduce((acc, v) => acc + Number(v.unidades || 1), 0);
+            document.getElementById("resumo-topo").textContent =
+              `Já vendidos: ${vendidos.length} registro(s) · ${unVendidas} un.`;
+
+            if (!vendidos.length) {
+              box.innerHTML = '<div class="vazio">Nenhuma venda registrada ainda.</div>';
+              return;
+            }
+
+            box.innerHTML = vendidos.map((v) => `
+              <div class="item">
+                <div class="item-top">
+                  <div class="item-nome">${v.nome}</div>
+                  <div class="qtd-badge">-${v.unidades} un.</div>
+                </div>
+                <div class="tag-div">#${obterDivisao(v)} · ${String(v.local || "").toUpperCase()}</div>
+                <div class="linha">Preço de compra: <strong>${fmtBRL(v.preco_compra)}</strong></div>
+                <div class="linha">Data/hora: <span>${v.data_hora || ""}</span></div>
+              </div>
+            `).join("");
             return;
           }
 
-          box.innerHTML = itens.map((item) => `
-            <div class="item">
-              <div class="item-top">
-                <div class="item-nome">${item.nome}</div>
-                <div class="qtd-badge">Qtd: ${item.quantidade}</div>
+          let baseLista = [];
+          if (guiaAtual === "canoas") {
+            baseLista = (estoqueCache.canoas || []).filter((i) => Number(i.quantidade || 0) > 0);
+          } else if (guiaAtual === "mgo") {
+            baseLista = (estoqueCache.mgo || []).filter((i) => Number(i.quantidade || 0) > 0);
+          } else if (guiaAtual === "sem_estoque") {
+            baseLista = [
+              ...(estoqueCache.canoas || []).map((i) => ({ ...i, _local: "canoas" })),
+              ...(estoqueCache.mgo || []).map((i) => ({ ...i, _local: "mgo" })),
+            ].filter((i) => Number(i.quantidade || 0) === 0);
+          }
+
+          const filtrados = baseLista.filter((i) => {
+            return divisaoFiltro === "ALL" || obterDivisao(i).toLowerCase() === divisaoFiltro.toLowerCase();
+          });
+
+          const itens = ordenarLista(filtrados);
+          const totalUnidades = itens.reduce((acc, i) => acc + Number(i.quantidade || 0), 0);
+          const tituloGuia = guiaAtual === "canoas" ? "Canoas" : (guiaAtual === "mgo" ? "MGO" : "Sem estoque");
+          document.getElementById("resumo-topo").textContent =
+            `${tituloGuia}: ${itens.length} produto(s) · ${totalUnidades} un.`;
+
+          if (!itens.length) {
+            box.innerHTML = '<div class="vazio">Nenhum produto encontrado neste filtro.</div>';
+            return;
+          }
+
+          box.innerHTML = itens.map((item) => {
+            const locItem = item._local || guiaAtual;
+            const qtdNum = Number(item.quantidade || 0);
+            const badgeClass = qtdNum === 0 ? "qtd-badge zero" : "qtd-badge";
+            const extraLoc = guiaAtual === "sem_estoque" ? ` · ${String(locItem).toUpperCase()}` : "";
+            return `
+              <div class="item">
+                <div class="item-top">
+                  <div class="item-nome">${item.nome}</div>
+                  <div class="${badgeClass}">Qtd: ${qtdNum}</div>
+                </div>
+                <div class="tag-div">#${obterDivisao(item)}${extraLoc}</div>
+                <div class="linha">Preço de compra: <strong>${fmtBRL(item.preco_compra)}</strong></div>
+                <div class="linha">Preço médio no ML: <span>${item.preco_medio_ml ? fmtBRL(item.preco_medio_ml) : ""}</span></div>
+                <div class="linha">Quanto ganharia vendendo: <span>${item.ganho_estimado_venda ? fmtBRL(item.ganho_estimado_venda) : ""}</span></div>
+                <div class="acoes">
+                  ${qtdNum > 0 ? `<button class="btn-sm" onclick="baixarUm('${locItem}', '${item.id}')">-1 (venda)</button>` : ""}
+                  <button class="btn-sm" onclick="reporUm('${locItem}', '${item.id}')">+1 estoque</button>
+                </div>
               </div>
-              <div class="linha">Preço de compra: <strong>${fmtBRL(item.preco_compra)}</strong></div>
-              <div class="linha">Preço médio no ML: <span>${item.preco_medio_ml ? fmtBRL(item.preco_medio_ml) : ""}</span></div>
-              <div class="linha">Quanto ganharia vendendo: <span>${item.ganho_estimado_venda ? fmtBRL(item.ganho_estimado_venda) : ""}</span></div>
-              <div class="acoes">
-                <button class="btn-sm" onclick="baixarUm('${item.id}')">-1 (venda)</button>
-                <button class="btn-sm btn-del" onclick="removerItem('${item.id}')">Remover</button>
-              </div>
-            </div>
-          `).join("");
+            `;
+          }).join("");
         }
 
         async function adicionarItem() {
@@ -958,34 +1182,44 @@ async def estoque_mini_app():
           const quantidade = parseInt(document.getElementById("qtd").value || "1", 10);
           const preco_compra = parseFloat((document.getElementById("preco").value || "0").replace(",", "."));
           const local = document.getElementById("local-select").value;
+          const divisao = document.getElementById("divisao-select").value;
 
           if (!nome || isNaN(preco_compra)) return;
 
           await fetch("/api/estoque", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ local, nome, quantidade: isNaN(quantidade) ? 1 : quantidade, preco_compra })
+            body: JSON.stringify({
+              local,
+              nome,
+              quantidade: isNaN(quantidade) ? 1 : quantidade,
+              preco_compra,
+              divisao
+            })
           });
 
           document.getElementById("nome").value = "";
           document.getElementById("preco").value = "";
           document.getElementById("qtd").value = "1";
-          localAtual = local;
-          selecionarLocal(local);
+          guiaAtual = local;
           await carregar();
         }
 
-        async function baixarUm(itemId) {
+        async function baixarUm(loc, itemId) {
           await fetch("/api/estoque/baixar-venda", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ local: localAtual, item_id: itemId, unidades: 1 })
+            body: JSON.stringify({ local: loc, item_id: itemId, unidades: 1 })
           });
           await carregar();
         }
 
-        async function removerItem(itemId) {
-          await fetch(`/api/estoque/${localAtual}/${itemId}`, { method: "DELETE" });
+        async function reporUm(loc, itemId) {
+          await fetch("/api/estoque/repor", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ local: loc, item_id: itemId, unidades: 1 })
+          });
           await carregar();
         }
 
@@ -995,20 +1229,6 @@ async def estoque_mini_app():
     </html>
     """
     return HTMLResponse(content=html)
-
-
-@app.get("/api/estoque/debug")
-async def get_estoque_debug():
-    arquivos_base = [p.name for p in BASE_DIR.iterdir()] if BASE_DIR.exists() else []
-    return {
-        "base_dir": str(BASE_DIR),
-        "estoque_file": str(ESTOQUE_FILE),
-        "estoque_file_exists": ESTOQUE_FILE.exists(),
-        "estoque_file_size": ESTOQUE_FILE.stat().st_size if ESTOQUE_FILE.exists() else 0,
-        "fallback_file": str(ESTOQUE_FALLBACK_FILE),
-        "fallback_exists": ESTOQUE_FALLBACK_FILE.exists(),
-        "files_in_base_dir": sorted(arquivos_base),
-    }
 
 
 @app.get("/api/estoque")
@@ -1027,17 +1247,22 @@ async def post_estoque(dados: CriarItemEstoqueRequest):
     if not nome_limpo:
         return JSONResponse(status_code=400, content={"ok": False, "error": "Nome obrigatório."})
 
-    novo_item = {
-        "id": f"{local_limpo}_{int(time.time() * 1000)}_{len(_carregar_estoque_sync()[local_limpo])}",
-        "nome": nome_limpo,
-        "quantidade": max(1, int(dados.quantidade)),
-        "preco_compra": round(float(dados.preco_compra), 2),
-        "preco_medio_ml": None,
-        "ganho_estimado_venda": None,
-    }
+    div_limpa = (dados.divisao or "Geral").strip() or "Geral"
+    agora_ms = int(time.time() * 1000)
 
     async with ESTOQUE_LOCK:
         dados_atuais = _carregar_estoque_sync()
+        novo_item = {
+            "id": f"{local_limpo}_{agora_ms}_{len(dados_atuais[local_limpo])}",
+            "nome": nome_limpo,
+            "quantidade": max(0, int(dados.quantidade)),
+            "preco_compra": round(float(dados.preco_compra), 2),
+            "divisao": div_limpa,
+            "bloco_planilha": div_limpa,
+            "criado_em": agora_ms,
+            "preco_medio_ml": None,
+            "ganho_estimado_venda": None,
+        }
         dados_atuais[local_limpo].append(novo_item)
         _salvar_estoque_sync(dados_atuais)
 
@@ -1057,21 +1282,16 @@ async def post_baixar_venda(dados: BaixaVendaEstoqueRequest):
     return res
 
 
-@app.delete("/api/estoque/{local}/{item_id}")
-async def delete_estoque_item(local: str, item_id: str):
-    local_limpo = (local or "").strip().lower()
-    if local_limpo not in ("canoas", "mgo"):
-        return JSONResponse(status_code=400, content={"ok": False, "error": "Local inválido."})
-
-    async with ESTOQUE_LOCK:
-        dados_atuais = _carregar_estoque_sync()
-        antes = len(dados_atuais[local_limpo])
-        dados_atuais[local_limpo] = [i for i in dados_atuais[local_limpo] if i.get("id") != item_id]
-        if len(dados_atuais[local_limpo]) == antes:
-            return JSONResponse(status_code=404, content={"ok": False, "error": "Item não encontrado."})
-        _salvar_estoque_sync(dados_atuais)
-
-    return {"ok": True}
+@app.post("/api/estoque/repor")
+async def post_repor_estoque(dados: ReporEstoqueRequest):
+    res = await _repor_estoque_item(
+        local=dados.local,
+        item_id=dados.item_id,
+        unidades=dados.unidades,
+    )
+    if not res.get("ok"):
+        return JSONResponse(status_code=400, content=res)
+    return res
 
 
 @app.get("/favicon.ico", include_in_schema=False)
