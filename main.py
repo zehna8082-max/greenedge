@@ -1,9 +1,11 @@
 import asyncio
 import io
+import json
 import os
 import re
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
@@ -15,6 +17,9 @@ TOKENS = {}
 EVENTS = []
 IDS_PROCESSADOS: set[int] = set()
 INICIALIZADO_EM: float = 0.0
+
+ESTOQUE_FILE = Path(os.getenv("ESTOQUE_FILE_PATH", "estoque_data.json"))
+ESTOQUE_LOCK = asyncio.Lock()
 
 CONFIG_FILTRO = {
     "preco_min": 50.0,
@@ -86,7 +91,6 @@ TG_API_HASH = os.getenv("TG_API_HASH", "").strip()
 TG_SESSION_STRING = os.getenv("TG_SESSION_STRING", "").strip()
 TG_CANAL_ALVO = os.getenv("TG_CANAL_ALVO", "").strip()
 
-# Categorias internas do ML para cálculo de taxa Clássica
 CATEGORIAS_ML = {
     "Televisores": {"classico_pct": 11.5, "frete_padrao_calc": 25.00},
     "Celulares e Telefones": {"classico_pct": 11.5, "frete_padrao_calc": 17.50},
@@ -168,6 +172,71 @@ class AnaliseTextoOfertaRequest(BaseModel):
     texto: str
     custo_estimado: float | None = None
     outros_custos: float = 0.0
+
+
+class CriarItemEstoqueRequest(BaseModel):
+    local: str  # "canoas" ou "mgo"
+    nome: str
+    quantidade: int = 1
+    preco_compra: float
+
+
+class BaixaVendaEstoqueRequest(BaseModel):
+    local: str  # "canoas" ou "mgo"
+    item_id: str | None = None
+    nome: str | None = None
+    unidades: int = 1
+
+
+def _carregar_estoque_sync() -> dict:
+    padrao = {"canoas": [], "mgo": []}
+    if not ESTOQUE_FILE.exists():
+        return padrao
+    try:
+        raw = json.loads(ESTOQUE_FILE.read_text(encoding="utf-8"))
+        canoas = raw.get("canoas") if isinstance(raw.get("canoas"), list) else []
+        mgo = raw.get("mgo") if isinstance(raw.get("mgo"), list) else []
+        return {"canoas": canoas, "mgo": mgo}
+    except Exception:
+        return padrao
+
+
+def _salvar_estoque_sync(dados: dict):
+    ESTOQUE_FILE.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+async def _baixar_estoque_por_venda(
+    local: str,
+    item_id: str | None = None,
+    nome: str | None = None,
+    unidades: int = 1,
+) -> dict:
+    """Função pronta para ser chamada automaticamente quando uma venda for confirmada."""
+    local_limpo = (local or "").strip().lower()
+    if local_limpo not in ("canoas", "mgo"):
+        return {"ok": False, "erro": "Local inválido. Use 'canoas' ou 'mgo'."}
+
+    qtd_baixa = max(1, int(unidades))
+    async with ESTOQUE_LOCK:
+        dados = _carregar_estoque_sync()
+        lista = dados[local_limpo]
+        alvo = None
+        for idx, item in enumerate(lista):
+            if item_id and item.get("id") == item_id:
+                alvo = idx
+                break
+            if nome and str(item.get("nome", "")).strip().lower() == nome.strip().lower():
+                alvo = idx
+                break
+
+        if alvo is None:
+            return {"ok": False, "erro": "Produto não encontrado no estoque."}
+
+        atual = int(lista[alvo].get("quantidade", 0))
+        nova_qtd = max(0, atual - qtd_baixa)
+        lista[alvo]["quantidade"] = nova_qtd
+        _salvar_estoque_sync(dados)
+        return {"ok": True, "item": lista[alvo], "removido_auto": nova_qtd == 0}
 
 
 def _regra_por_categoria(categoria: str) -> dict:
@@ -358,20 +427,31 @@ def _dre_resumo_dict() -> dict:
     }
 
 
-async def _enviar_telegram(chat_id: int | str, texto: str, foto_bytes: bytes | None = None):
+async def _enviar_telegram(
+    chat_id: int | str,
+    texto: str,
+    foto_bytes: bytes | None = None,
+    reply_markup: dict | None = None,
+):
     if not TELEGRAM_BOT_TOKEN or not chat_id:
         return
     async with httpx.AsyncClient(timeout=15.0) as client:
         if foto_bytes:
             url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendPhoto"
+            data = {"chat_id": str(chat_id), "caption": texto}
+            if reply_markup:
+                data["reply_markup"] = json.dumps(reply_markup)
             await client.post(
                 url,
-                data={"chat_id": str(chat_id), "caption": texto},
+                data=data,
                 files={"photo": ("oferta.jpg", foto_bytes, "image/jpeg")},
             )
         else:
             url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
-            await client.post(url, json={"chat_id": chat_id, "text": texto})
+            payload = {"chat_id": chat_id, "text": texto}
+            if reply_markup:
+                payload["reply_markup"] = reply_markup
+            await client.post(url, json=payload)
 
 
 def _canal_autorizado(chat_id: int | str) -> bool:
@@ -403,10 +483,7 @@ async def _avaliar_e_notificar_texto(
     oferta = analise["oferta"]
     destino_alerta = TELEGRAM_NOTIFY_CHAT_ID or TELEGRAM_CHANNEL_ID
     if destino_alerta:
-        # 1) Envia o post original diretamente (com foto se houver)
         await _enviar_telegram(destino_alerta, texto_limpo, foto_bytes=foto_bytes)
-
-        # 2) Envia logo abaixo os campos de simulação (sem "Oferta encontrada" nem "Categoria")
         caption_simulacao = (
             f"💰 Preço atual: R$ {oferta['preco_atual']:.2f}\n"
             "📊 Preço médio: \n"
@@ -572,7 +649,12 @@ async def home():
         .btn {{
           display: block; text-align: center; text-decoration: none;
           background: #10b981; color: #06120c; font-weight: 700;
-          padding: 13px 18px; border-radius: 10px;
+          padding: 13px 18px; border-radius: 10px; margin-bottom: 10px;
+        }}
+        .btn-sec {{
+          display: block; text-align: center; text-decoration: none;
+          background: rgba(52, 211, 153, 0.14); color: #34d399; font-weight: 600;
+          padding: 12px 18px; border-radius: 10px; border: 1px solid rgba(52, 211, 153, 0.3);
         }}
         .meta {{ margin-top: 18px; font-size: 12px; color: #72877c; }}
       </style>
@@ -582,8 +664,9 @@ async def home():
         <div class="badge"><span class="dot"></span> API Online</div>
         <h1>Green Edge</h1>
         <p>Servidor ativo e conectado:<br /><strong>{TUNNEL_URL}</strong></p>
-        <a class="btn" href="/docs">Abrir /docs</a>
-        <div class="meta">Rotas: /health · /callback · /webhook · /telegram/webhook · /api/calcular-lucro · /api/ofertas · /api/analisar-oferta-texto · /api/dre-resumo</div>
+        <a class="btn" href="/estoque">Abrir Estoque (Canoas / MGO)</a>
+        <a class="btn-sec" href="/docs">Abrir /docs</a>
+        <div class="meta">Rotas: /estoque · /api/estoque · /health · /callback · /webhook · /telegram/webhook</div>
       </div>
     </body>
     </html>
@@ -591,261 +674,56 @@ async def home():
     return HTMLResponse(content=html)
 
 
-@app.get("/favicon.ico", include_in_schema=False)
-async def favicon():
-    return Response(status_code=204)
-
-
-@app.get("/robots.txt", include_in_schema=False)
-async def robots():
-    return Response(content="User-agent: *\nDisallow: /\n", media_type="text/plain")
-
-
-@app.get("/callback")
-async def oauth_callback(
-    code: str | None = None,
-    state: str | None = None,
-    error: str | None = None,
-):
-    if error:
-        return JSONResponse(status_code=400, content={"ok": False, "error": error})
-    if not code:
-        return JSONResponse(
-            status_code=400,
-            content={"ok": False, "error": "Parâmetro 'code' ausente na URL de callback"},
-        )
-
-    TOKENS["last_auth_code"] = code
-    TOKENS["last_state"] = state
-    return {
-        "ok": True,
-        "message": "Código OAuth recebido com sucesso.",
-        "state": state,
-    }
-
-
-@app.post("/webhook")
-async def ml_webhook(request: Request):
-    payload = await request.json()
-    EVENTS.append(payload)
-    return {"ok": True, "received": len(EVENTS)}
-
-
-@app.post("/api/calcular-lucro")
-async def calcular_lucro(dados: CalculoLucroRequest):
-    return _calcular_lucro_dict(dados)
-
-
-@app.get("/api/ofertas")
-async def listar_ofertas():
-    ofertas = await _buscar_ofertas_filtradas()
-    return {
-        "filtro": f"{CONFIG_FILTRO['preco_min']} < preco < {CONFIG_FILTRO['preco_max']}",
-        "total": len(ofertas),
-        "ofertas": ofertas,
-    }
-
-
-@app.post("/api/analisar-oferta-texto")
-async def analisar_oferta_texto(dados: AnaliseTextoOfertaRequest):
-    return _analisar_texto_dict(dados)
-
-
-@app.get("/api/dre-resumo")
-async def dre_resumo():
-    return _dre_resumo_dict()
-
-
-@app.post("/telegram/webhook")
-async def telegram_webhook(request: Request):
-    data = await request.json()
-    message = (
-        data.get("message")
-        or data.get("edited_message")
-        or data.get("channel_post")
-        or data.get("edited_channel_post")
-    )
-    if not message:
-        return {"ok": True}
-
-    chat = message.get("chat") or {}
-    chat_id = chat.get("id")
-    texto = (message.get("text") or "").strip()
-
-    if not chat_id or not texto:
-        return {"ok": True}
-
-    forward_chat = message.get("forward_from_chat")
-    if forward_chat and forward_chat.get("id"):
-        await _enviar_telegram(
-            chat_id,
-            f"ID do canal detectado: {forward_chat.get('id')}\nColoque isso em TELEGRAM_CHANNEL_ID no Render.",
-        )
-        return {"ok": True}
-
-    if not _canal_autorizado(chat_id):
-        return {"ok": True}
-
-    destino = TELEGRAM_CHANNEL_ID or chat_id
-
-    if texto.startswith("/start"):
-        msg = (
-            "Green Edge ativo!\n\n"
-            "Comandos:\n"
-            f"/faixa <min> <max> - Ajusta faixa de aviso (atual: R$ {CONFIG_FILTRO['preco_min']:.2f} a R$ {CONFIG_FILTRO['preco_max']:.2f})\n"
-            "/blacklist - Ver termos bloqueados\n"
-            "/blacklist add <termo> - Bloquear produto/palavra\n"
-            "/blacklist del <termo> - Remover da blacklist\n"
-            "/ofertas - Lista ofertas filtradas\n"
-            "/lucro <venda> <custo> [frete] - Simula lucro\n"
-            "/dre - Ver resumo atual"
-        )
-        await _enviar_telegram(destino, msg)
-        return {"ok": True}
-
-    if texto.startswith("/faixa"):
-        partes = texto.split()
-        if len(partes) == 1:
-            await _enviar_telegram(
-                destino,
-                f"Faixa atual de aviso: acima de R$ {CONFIG_FILTRO['preco_min']:.2f} e abaixo de R$ {CONFIG_FILTRO['preco_max']:.2f}\n"
-                "Para alterar: /faixa <min> <max> (ex: /faixa 80 600)",
-            )
-            return {"ok": True}
-
-        if len(partes) < 3:
-            await _enviar_telegram(
-                destino,
-                "Use: /faixa <min> <max>\nEx: /faixa 80 600",
-            )
-            return {"ok": True}
-
-        try:
-            novo_min = float(partes[1].replace(",", "."))
-            novo_max = float(partes[2].replace(",", "."))
-        except ValueError:
-            await _enviar_telegram(destino, "Valores inválidos. Ex: /faixa 80 600")
-            return {"ok": True}
-
-        if novo_min < 0 or novo_max <= novo_min:
-            await _enviar_telegram(destino, "O valor máximo deve ser maior que o mínimo.")
-            return {"ok": True}
-
-        CONFIG_FILTRO["preco_min"] = novo_min
-        CONFIG_FILTRO["preco_max"] = novo_max
-        await _enviar_telegram(
-            destino,
-            f"Faixa atualizada: avisar ofertas acima de R$ {novo_min:.2f} e abaixo de R$ {novo_max:.2f}.",
-        )
-        return {"ok": True}
-
-    if texto.startswith("/blacklist"):
-        partes = texto.split(maxsplit=2)
-        if len(partes) == 1:
-            itens_ordenados = sorted(BLACKLIST_TERMOS)
-            lista_str = ", ".join(itens_ordenados) if itens_ordenados else "(vazia)"
-            await _enviar_telegram(
-                destino,
-                f"Blacklist atual ({len(itens_ordenados)} termos):\n{lista_str}\n\n"
-                "Adicionar: /blacklist add <termo>\n"
-                "Remover: /blacklist del <termo>",
-            )
-            return {"ok": True}
-
-        acao = partes[1].lower()
-        if len(partes) < 3 or not partes[2].strip():
-            await _enviar_telegram(
-                destino,
-                "Use:\n/blacklist add <termo>\n/blacklist del <termo>",
-            )
-            return {"ok": True}
-
-        termo = partes[2].strip().lower()
-        if acao in ("add", "adicionar", "+"):
-            BLACKLIST_TERMOS.add(termo)
-            await _enviar_telegram(destino, f"Adicionado à blacklist: '{termo}'")
-        elif acao in ("del", "remover", "rm", "-"):
-            if termo in BLACKLIST_TERMOS:
-                BLACKLIST_TERMOS.remove(termo)
-                await _enviar_telegram(destino, f"Removido da blacklist: '{termo}'")
-            else:
-                await _enviar_telegram(destino, f"Termo '{termo}' não estava na blacklist.")
-        else:
-            await _enviar_telegram(
-                destino,
-                "Ação inválida. Use /blacklist add <termo> ou /blacklist del <termo>.",
-            )
-        return {"ok": True}
-
-    if texto.startswith("/ofertas"):
-        ofertas = await _buscar_ofertas_filtradas()
-        if not ofertas:
-            await _enviar_telegram(destino, "Nenhuma oferta encontrada.")
-            return {"ok": True}
-
-        linhas = ["Ofertas:"]
-        for item in ofertas:
-            linhas.append(
-                f"\n• {item['titulo']} ({item['categoria']})\n"
-                f"  Venda: R$ {item['preco_venda']:.2f} | Custo: R$ {item['custo_produto']:.2f}\n"
-                f"  Comissão ({item['taxa_ml_percentual']:.1f}%): R$ {item['comissao_ml']:.2f} | "
-                f"Frete: R$ {item['frete_vendedor']:.2f}\n"
-                f"  Lucro líq.: R$ {item['lucro_liquido']:.2f} ({item['margem_percentual']:.1f}%)"
-            )
-        await _enviar_telegram(destino, "\n".join(linhas))
-        return {"ok": True}
-
-    if texto.startswith("/dre"):
-        dre = _dre_resumo_dict()
-        msg = (
-            "Resumo DRE\n"
-            f"Receita bruta: R$ {dre['receita_bruta']:.2f}\n"
-            f"Deduções (taxas/frete): R$ {dre['deducoes_taxas_frete']:.2f}\n"
-            f"CMV: R$ {dre['cmv_custo_produtos']:.2f}\n"
-            f"Resultado líquido: R$ {dre['resultado_liquido']:.2f}\n"
-            f"Webhooks recebidos: {dre['webhooks_recebidos']}\n"
-            f"OAuth ML conectado: {'Sim' if dre['oauth_conectado'] else 'Não'}"
-        )
-        await _enviar_telegram(destino, msg)
-        return {"ok": True}
-
-    if texto.startswith("/lucro"):
-        partes = texto.split()
-        if len(partes) < 3:
-            await _enviar_telegram(
-                destino,
-                "Use: /lucro <venda> <custo> [frete]\nEx: /lucro 320 180 22",
-            )
-            return {"ok": True}
-
-        try:
-            venda = float(partes[1].replace(",", "."))
-            custo = float(partes[2].replace(",", "."))
-            frete = float(partes[3].replace(",", ".")) if len(partes) >= 4 else None
-        except ValueError:
-            await _enviar_telegram(
-                destino,
-                "Valores inválidos. Ex: /lucro 320 180 22",
-            )
-            return {"ok": True}
-
-        res = _calcular_lucro_dict(
-            CalculoLucroRequest(
-                preco_venda=venda,
-                custo_produto=custo,
-                frete_vendedor=frete,
-            )
-        )
-        msg = (
-            f"Simulação ({res['categoria']})\n"
-            f"Venda: R$ {res['preco_venda']:.2f}\n"
-            f"Custo: R$ {res['custo_produto']:.2f}\n"
-            f"Comissão ({res['taxa_ml_percentual']:.1f}%): R$ {res['comissao_ml']:.2f}\n"
-            f"Frete: R$ {res['frete_vendedor']:.2f}\n"
-            f"Lucro líquido: R$ {res['lucro_liquido']:.2f} ({res['margem_percentual']:.1f}%)"
-        )
-        await _enviar_telegram(destino, msg)
-        return {"ok": True}
-
-    await _enviar_telegram(destino, "Comando não reconhecido. Digite /start para ver os comandos.")
-    return {"ok": True}
+@app.get("/estoque", response_class=HTMLResponse)
+async def estoque_mini_app():
+    html = """
+    <!DOCTYPE html>
+    <html lang="pt-BR">
+    <head>
+      <meta charset="UTF-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+      <title>Estoque · Green Edge</title>
+      <script src="https://telegram.org/js/telegram-web-app.js"></script>
+      <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+          background: #0b110e;
+          color: #eef5f0;
+          font-family: system-ui, -apple-system, sans-serif;
+          padding: 16px;
+          padding-bottom: 48px;
+        }
+        .topbar {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          margin-bottom: 14px;
+        }
+        h1 { font-size: 20px; }
+        .sub { font-size: 12px; color: #8da397; }
+        .tabs {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 8px;
+          margin-bottom: 14px;
+        }
+        .tab {
+          padding: 11px;
+          border-radius: 10px;
+          border: 1px solid rgba(52, 211, 153, 0.25);
+          background: #121c17;
+          color: #9fb3a8;
+          font-weight: 700;
+          font-size: 14px;
+          cursor: pointer;
+        }
+        .tab.active {
+          background: #10b981;
+          color: #06120c;
+          border-color: #10b981;
+        }
+        .card {
+          background: #121c17;
+          border: 1px solid rgba(255, 255, 255, 0.08);
+          border-radius: 12px;
+          padding: 14px;
