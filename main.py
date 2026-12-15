@@ -18,7 +18,10 @@ EVENTS = []
 IDS_PROCESSADOS: set[int] = set()
 INICIALIZADO_EM: float = 0.0
 
-ESTOQUE_FILE = Path(os.getenv("ESTOQUE_FILE_PATH", "estoque_data.json"))
+BASE_DIR = Path(__file__).resolve().parent
+ESTOQUE_ENV = os.getenv("ESTOQUE_FILE_PATH", "estoque_data.json").strip()
+ESTOQUE_FILE = Path(ESTOQUE_ENV) if os.path.isabs(ESTOQUE_ENV) else (BASE_DIR / ESTOQUE_ENV)
+ESTOQUE_FALLBACK_FILE = BASE_DIR / "estoque_data_2.json"
 ESTOQUE_LOCK = asyncio.Lock()
 
 CONFIG_FILTRO = {
@@ -205,21 +208,42 @@ class BaixaVendaEstoqueRequest(BaseModel):
 
 
 def _salvar_estoque_sync(dados: dict):
+    ESTOQUE_FILE.parent.mkdir(parents=True, exist_ok=True)
     ESTOQUE_FILE.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _ler_arquivo_estoque(path: Path) -> dict | None:
+    if not path.exists():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        canoas = raw.get("canoas") if isinstance(raw.get("canoas"), list) else []
+        mgo = raw.get("mgo") if isinstance(raw.get("mgo"), list) else []
+        return {"canoas": canoas, "mgo": mgo}
+    except Exception as e:
+        print(f"[ESTOQUE] Erro ao ler {path}: {e}", flush=True)
+        return None
 
 
 def _carregar_estoque_sync() -> dict:
     padrao = {"canoas": [], "mgo": []}
-    if not ESTOQUE_FILE.exists():
-        _salvar_estoque_sync(padrao)
-        return padrao
-    try:
-        raw = json.loads(ESTOQUE_FILE.read_text(encoding="utf-8"))
-        canoas = raw.get("canoas") if isinstance(raw.get("canoas"), list) else []
-        mgo = raw.get("mgo") if isinstance(raw.get("mgo"), list) else []
-        return {"canoas": canoas, "mgo": mgo}
-    except Exception:
-        return padrao
+    principal = _ler_arquivo_estoque(ESTOQUE_FILE)
+    if principal is not None:
+        if principal["canoas"] or principal["mgo"]:
+            return principal
+        fallback = _ler_arquivo_estoque(ESTOQUE_FALLBACK_FILE)
+        if fallback and (fallback["canoas"] or fallback["mgo"]):
+            _salvar_estoque_sync(fallback)
+            return fallback
+        return principal
+
+    fallback = _ler_arquivo_estoque(ESTOQUE_FALLBACK_FILE)
+    if fallback is not None:
+        _salvar_estoque_sync(fallback)
+        return fallback
+
+    _salvar_estoque_sync(padrao)
+    return padrao
 
 
 async def _baixar_estoque_por_venda(
@@ -591,7 +615,16 @@ async def _keepalive_loop():
 async def lifespan(app: FastAPI):
     global INICIALIZADO_EM
     INICIALIZADO_EM = time.time()
-    _carregar_estoque_sync()
+    async with ESTOQUE_LOCK:
+        dados = _carregar_estoque_sync()
+        un_canoas = sum(int(i.get("quantidade", 0)) for i in dados.get("canoas", []))
+        un_mgo = sum(int(i.get("quantidade", 0)) for i in dados.get("mgo", []))
+        print(
+            f"[ESTOQUE] Arquivo={ESTOQUE_FILE} (existe={ESTOQUE_FILE.exists()}) | "
+            f"Canoas={len(dados.get('canoas', []))} itens ({un_canoas} un.) | "
+            f"MGO={len(dados.get('mgo', []))} itens ({un_mgo} un.)",
+            flush=True,
+        )
 
     tasks = []
     if os.getenv("ENABLE_KEEPALIVE", "false").lower() == "true":
@@ -962,6 +995,20 @@ async def estoque_mini_app():
     </html>
     """
     return HTMLResponse(content=html)
+
+
+@app.get("/api/estoque/debug")
+async def get_estoque_debug():
+    arquivos_base = [p.name for p in BASE_DIR.iterdir()] if BASE_DIR.exists() else []
+    return {
+        "base_dir": str(BASE_DIR),
+        "estoque_file": str(ESTOQUE_FILE),
+        "estoque_file_exists": ESTOQUE_FILE.exists(),
+        "estoque_file_size": ESTOQUE_FILE.stat().st_size if ESTOQUE_FILE.exists() else 0,
+        "fallback_file": str(ESTOQUE_FALLBACK_FILE),
+        "fallback_exists": ESTOQUE_FALLBACK_FILE.exists(),
+        "files_in_base_dir": sorted(arquivos_base),
+    }
 
 
 @app.get("/api/estoque")
