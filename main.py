@@ -4,6 +4,7 @@ import json
 import os
 import re
 import time
+import urllib.parse
 from contextlib import asynccontextmanager
 from pathlib import Path
 import httpx
@@ -27,6 +28,10 @@ ML_TOKEN_ENV = os.getenv("ML_TOKEN_FILE_PATH", "ml_tokens.json").strip()
 ML_TOKEN_FILE = Path(ML_TOKEN_ENV) if os.path.isabs(ML_TOKEN_ENV) else (BASE_DIR / ML_TOKEN_ENV)
 ML_TOKEN_JSON_ENV = os.getenv("ML_TOKEN_JSON", "").strip()
 ML_TOKEN_LOCK = asyncio.Lock()
+
+RENDER_API_KEY = os.getenv("RENDER_API_KEY", "").strip()
+RENDER_SERVICE_ID = os.getenv("RENDER_SERVICE_ID", "").strip()
+_ULTIMO_SYNC_RENDER_ENV = 0.0
 
 ML_CLIENT_ID = os.getenv("ML_CLIENT_ID", "3375103947625277").strip()
 ML_CLIENT_SECRET = os.getenv("ML_CLIENT_SECRET", "").strip()
@@ -197,6 +202,34 @@ def _salvar_ml_tokens_sync(dados: dict):
     ML_TOKEN_FILE.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+async def _persistir_ml_tokens_render_env(registro: dict):
+    global _ULTIMO_SYNC_RENDER_ENV
+    if not RENDER_API_KEY or not RENDER_SERVICE_ID:
+        return
+    agora = time.time()
+    if agora - _ULTIMO_SYNC_RENDER_ENV < 300:
+        return
+    _ULTIMO_SYNC_RENDER_ENV = agora
+    valor = json.dumps(registro, ensure_ascii=False, separators=(",", ":"))
+    url = f"https://api.render.com/v1/services/{RENDER_SERVICE_ID}/env-vars/ML_TOKEN_JSON"
+    headers = {
+        "Authorization": f"Bearer {RENDER_API_KEY}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            resp = await client.put(url, headers=headers, json={"value": valor})
+            if resp.status_code not in (200, 201):
+                await client.post(
+                    f"https://api.render.com/v1/services/{RENDER_SERVICE_ID}/env-vars",
+                    headers=headers,
+                    json=[{"key": "ML_TOKEN_JSON", "value": valor}],
+                )
+    except Exception:
+        pass
+
+
 def _carregar_ml_tokens_sync() -> dict:
     if ML_TOKEN_FILE.exists():
         try:
@@ -250,6 +283,7 @@ async def _trocar_code_por_token_ml(code: str, redirect_uri: str | None = None) 
         _salvar_ml_tokens_sync(registro)
         TOKENS["ml"] = registro
 
+    await _persistir_ml_tokens_render_env(registro)
     return {"ok": True, "tokens": registro}
 
 
@@ -289,6 +323,7 @@ async def _renovar_token_ml() -> dict:
         _salvar_ml_tokens_sync(registro)
         TOKENS["ml"] = registro
 
+    await _persistir_ml_tokens_render_env(registro)
     return {"ok": True, "tokens": registro}
 
 
@@ -338,14 +373,24 @@ async def _ml_get_json(url: str, params: dict | None = None) -> tuple[int, dict]
 def _normalizar_url_imagem(url: str | None) -> str | None:
     if not url or not isinstance(url, str):
         return None
-    limpa = url.strip().replace("&", "&")
+    limpa = url.strip().replace("&", "&").replace("\\u0026", "&")
     if limpa.startswith("//"):
         limpa = "https:" + limpa
     elif limpa.startswith("http://"):
         limpa = "https://" + limpa[7:]
-    if limpa.startswith("https://"):
-        return limpa
-    return None
+    if not limpa.startswith("https://"):
+        return None
+    baixo = limpa.lower()
+    if any(x in baixo for x in ("doubleclick", "googlesyndication", "pixel", "tracking", "sprite", "logo", "favicon")):
+        return None
+    return limpa
+
+
+def _normalizar_mlb_id(valor: str | None) -> str | None:
+    if not valor or not isinstance(valor, str):
+        return None
+    m = re.search(r"(MLB\d{5,})", valor.strip().upper())
+    return m.group(1) if m else None
 
 
 def _extrair_foto_item_ml(item_data: dict) -> str | None:
@@ -359,10 +404,33 @@ def _extrair_foto_item_ml(item_data: dict) -> str | None:
     return _normalizar_url_imagem(item_data.get("thumbnail"))
 
 
-def _tokens_uteis(texto: str) -> set[str]:
+def _tokens_lista(texto: str) -> list[str]:
     baixo = (texto or "").lower().replace("air fryer", "airfryer").replace("air-fryer", "airfryer")
     limpo = re.sub(r"[^\w\sÀ-ÿ]", " ", baixo)
-    return {p for p in limpo.split() if len(p) >= 2 and p not in STOPWORDS_MATCH}
+    return [p for p in limpo.split() if len(p) >= 2 and p not in STOPWORDS_MATCH]
+
+
+def _variacoes_consulta(nome_produto: str) -> list[list[str]]:
+    tokens = _tokens_lista(nome_produto)
+    if not tokens:
+        return []
+    variacoes: list[list[str]] = [tokens]
+    if len(tokens) >= 8:
+        variacoes.append(tokens[:-4])
+    if len(tokens) >= 5:
+        variacoes.append(tokens[:-2])
+    if len(tokens) >= 4:
+        variacoes.append(tokens[:4])
+    if len(tokens) >= 3:
+        variacoes.append(tokens[:3])
+    unicas: list[list[str]] = []
+    vistas: set[tuple[str, ...]] = set()
+    for v in variacoes:
+        ch = tuple(v)
+        if ch and ch not in vistas:
+            vistas.add(ch)
+            unicas.append(v)
+    return unicas
 
 
 async def _obter_user_id_ml() -> str | None:
@@ -382,7 +450,8 @@ async def _obter_user_id_ml() -> str | None:
     return None
 
 
-async def _listar_ids_anuncios_ml(user_id: str) -> list[str]:
+async def _listar_anuncios_proprios_ml(user_id: str) -> list[dict]:
+    ids: list[str] = []
     for params in ({"status": "active", "limit": 50}, {"limit": 50}):
         st_ids, ids_data = await _ml_get_json(
             f"https://api.mercadolibre.com/users/{user_id}/items/search",
@@ -391,67 +460,186 @@ async def _listar_ids_anuncios_ml(user_id: str) -> list[str]:
         if st_ids == 200 and isinstance(ids_data, dict) and isinstance(ids_data.get("results"), list):
             ids = [str(x) for x in ids_data["results"] if x]
             if ids:
-                return ids
-    return []
-
-
-async def _buscar_dados_ml_produto(nome_produto: str, preco_compra: float = 0.0) -> dict:
-    user_id = await _obter_user_id_ml()
-    if not user_id:
-        return {
-            "ok": False,
-            "error": "Conta ML desconectada (401). Autorize em /callback e salve ML_TOKEN_JSON no Render.",
-        }
-
-    item_ids = await _listar_ids_anuncios_ml(user_id)
-    if not item_ids:
-        return {
-            "ok": False,
-            "error": f"Nenhum anúncio encontrado na conta ML {user_id}.",
-        }
-
-    palavras_alvo = _tokens_uteis(nome_produto)
-    melhor_item: dict | None = None
-    melhor_score = -1
-
-    for item_id in item_ids[:30]:
+                break
+    anuncios: list[dict] = []
+    for item_id in ids[:40]:
         st_item, item_data = await _ml_get_json(f"https://api.mercadolibre.com/items/{item_id}")
-        if st_item != 200 or not isinstance(item_data, dict):
-            continue
-        titulo = str(item_data.get("title") or "")
-        palavras_anuncio = _tokens_uteis(titulo)
-        score = len(palavras_alvo & palavras_anuncio)
-        if score > melhor_score:
-            melhor_score = score
-            melhor_item = item_data
+        if st_item == 200 and isinstance(item_data, dict):
+            anuncios.append(item_data)
+    return anuncios
 
-    if not melhor_item:
-        return {"ok": False, "error": "Não foi possível ler detalhes dos seus anúncios no ML."}
 
-    imagem_url = _extrair_foto_item_ml(melhor_item)
-    preco_anuncio = melhor_item.get("price")
-    try:
-        preco_val = round(float(preco_anuncio), 2) if preco_anuncio is not None else None
-    except (TypeError, ValueError):
-        preco_val = None
+async def _buscar_imagem_buscadores_alternativos(nome_produto: str) -> str | None:
+    consultas = [nome_produto.strip()]
+    variacoes = _variacoes_consulta(nome_produto)
+    if len(variacoes) > 1:
+        consultas.append(" ".join(variacoes[-1]))
 
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8",
+    }
+
+    async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+        for q_txt in consultas:
+            q = urllib.parse.quote_plus(q_txt)
+
+            # 1) Bing Images
+            try:
+                r_bing = await client.get(f"https://www.bing.com/images/search?q={q}&form=HDRSC3", headers=headers)
+                if r_bing.status_code == 200 and r_bing.text:
+                    for m in re.finditer(r"murl":"(https?://[^&]+?)"", r_bing.text):
+                        u = _normalizar_url_imagem(urllib.parse.unquote(m.group(1)))
+                        if u:
+                            return u
+                    for m in re.finditer(r'"murl":"(https?://[^"]+)"', r_bing.text):
+                        u = _normalizar_url_imagem(m.group(1).replace("\\/", "/"))
+                        if u:
+                            return u
+            except Exception:
+                pass
+
+            # 2) Yahoo Images
+            try:
+                r_yah = await client.get(f"https://images.search.yahoo.com/search/images?p={q}", headers=headers)
+                if r_yah.status_code == 200 and r_yah.text:
+                    for m in re.finditer(r"imgurl=([^&\"']+)", r_yah.text):
+                        u = _normalizar_url_imagem(urllib.parse.unquote(m.group(1)))
+                        if u:
+                            return u
+            except Exception:
+                pass
+
+            # 3) DuckDuckGo HTML fallback
+            try:
+                r_ddg = await client.get(f"https://html.duckduckgo.com/html/?q={q}", headers=headers)
+                if r_ddg.status_code == 200 and r_ddg.text:
+                    for m in re.finditer(r"uddg=([^&\"']+)", r_ddg.text):
+                        alvo = urllib.parse.unquote(m.group(1))
+                        if not alvo.startswith("https://"):
+                            continue
+                        if any(d in alvo for d in ("duckduckgo.com", "youtube.com", "google.com", "facebook.com", "instagram.com")):
+                            continue
+                        try:
+                            sub = await client.get(alvo, headers=headers, timeout=5.0)
+                            if sub.status_code == 200 and sub.text:
+                                og = re.search(
+                                    r'<meta[^>]+(?:property=["\']og:image["\']|name=["\']twitter:image["\'])[^>]+content=["\']([^"\']+)["\']',
+                                    sub.text,
+                                    flags=re.IGNORECASE,
+                                )
+                                if og:
+                                    u = _normalizar_url_imagem(og.group(1))
+                                    if u:
+                                        return u
+                        except Exception:
+                            continue
+            except Exception:
+                pass
+
+    return None
+
+
+async def _buscar_dados_ml_produto(
+    nome_produto: str,
+    preco_compra: float = 0.0,
+    ml_item_id: str | None = None,
+) -> dict:
     cat = _detectar_categoria(nome_produto)
     regra = _regra_por_categoria(cat)
-    ganho_estimado = None
-    if preco_val is not None:
-        comissao = preco_val * (regra["classico_pct"] / 100.0)
-        frete = regra["frete_padrao_calc"]
-        ganho_estimado = round(preco_val - comissao - frete - float(preco_compra or 0.0), 2)
+
+    mlb_limpo = _normalizar_mlb_id(ml_item_id)
+    if mlb_limpo:
+        st_item, item_data = await _ml_get_json(f"https://api.mercadolibre.com/items/{mlb_limpo}")
+        if st_item == 200 and isinstance(item_data, dict):
+            imagem_url = _extrair_foto_item_ml(item_data)
+            preco_anuncio = item_data.get("price")
+            try:
+                preco_val = round(float(preco_anuncio), 2) if preco_anuncio is not None else None
+            except (TypeError, ValueError):
+                preco_val = None
+            ganho_estimado = None
+            if preco_val is not None:
+                ganho_estimado = round(
+                    preco_val - (preco_val * (regra["classico_pct"] / 100.0)) - regra["frete_padrao_calc"] - float(preco_compra or 0.0),
+                    2,
+                )
+            return {
+                "ok": True,
+                "origem": "vinculo_mlb",
+                "item_id": mlb_limpo,
+                "titulo_ml": item_data.get("title") or nome_produto,
+                "imagem_ml": imagem_url,
+                "preco_medio_ml": preco_val,
+                "ganho_estimado_venda": ganho_estimado,
+                "categoria_detectada": cat,
+            }
+
+    user_id = await _obter_user_id_ml()
+    melhor_item: dict | None = None
+    melhor_ratio = 0.0
+    melhor_inter = 0
+
+    if user_id:
+        anuncios = await _listar_anuncios_proprios_ml(user_id)
+        variacoes = _variacoes_consulta(nome_produto)
+        for tokens_alvo in variacoes:
+            set_alvo = set(tokens_alvo)
+            for item_data in anuncios:
+                titulo = str(item_data.get("title") or "")
+                set_anuncio = set(_tokens_lista(titulo))
+                if not set_alvo or not set_anuncio:
+                    continue
+                inter = len(set_alvo & set_anuncio)
+                ratio = inter / max(1, len(set_alvo))
+                if inter >= 2 and ratio >= 0.45 and (ratio > melhor_ratio or (ratio == melhor_ratio and inter > melhor_inter)):
+                    melhor_ratio = ratio
+                    melhor_inter = inter
+                    melhor_item = item_data
+            if melhor_item:
+                break
+
+    if melhor_item:
+        imagem_url = _extrair_foto_item_ml(melhor_item)
+        preco_anuncio = melhor_item.get("price")
+        try:
+            preco_val = round(float(preco_anuncio), 2) if preco_anuncio is not None else None
+        except (TypeError, ValueError):
+            preco_val = None
+        ganho_estimado = None
+        if preco_val is not None:
+            ganho_estimado = round(
+                preco_val - (preco_val * (regra["classico_pct"] / 100.0)) - regra["frete_padrao_calc"] - float(preco_compra or 0.0),
+                2,
+            )
+        return {
+            "ok": True,
+            "origem": "anuncio_proprio",
+            "item_id": melhor_item.get("id"),
+            "titulo_ml": melhor_item.get("title") or nome_produto,
+            "imagem_ml": imagem_url,
+            "preco_medio_ml": preco_val,
+            "ganho_estimado_venda": ganho_estimado,
+            "categoria_detectada": cat,
+        }
+
+    imagem_web = await _buscar_imagem_buscadores_alternativos(nome_produto)
+    if imagem_web:
+        return {
+            "ok": True,
+            "origem": "web",
+            "item_id": None,
+            "titulo_ml": nome_produto,
+            "imagem_ml": imagem_web,
+            "preco_medio_ml": None,
+            "ganho_estimado_venda": None,
+            "categoria_detectada": cat,
+        }
 
     return {
-        "ok": True,
-        "origem": "anuncio_proprio",
-        "item_id": melhor_item.get("id"),
-        "titulo_ml": melhor_item.get("title"),
-        "imagem_ml": imagem_url,
-        "preco_medio_ml": preco_val,
-        "ganho_estimado_venda": ganho_estimado,
-        "categoria_detectada": cat,
+        "ok": False,
+        "error": "Sem anúncio compatível no ML e sem foto encontrada nos buscadores.",
+        "consulta": nome_produto,
     }
 
 
@@ -489,6 +677,7 @@ def _recalcular_valores_venda(item: dict) -> dict:
         item["lucro"] = round(venda - taxa - compra, 2)
 
     item["imagem_ml"] = _normalizar_url_imagem(item.get("imagem_ml"))
+    item["ml_item_id"] = _normalizar_mlb_id(item.get("ml_item_id"))
 
     media_ml_raw = item.get("preco_medio_ml")
     if media_ml_raw is not None and media_ml_raw != "":
@@ -527,6 +716,7 @@ class CriarItemEstoqueRequest(BaseModel):
     quantidade: int = 1
     preco_compra: float
     divisao: str = "sem categoria"
+    ml_item_id: str | None = None
 
 
 class BaixaVendaEstoqueRequest(BaseModel):
@@ -559,6 +749,7 @@ class AtualizarItemEstoqueRequest(BaseModel):
     preco_medio_ml: float | None = None
     ganho_estimado_venda: float | None = None
     imagem_ml: str | None = None
+    ml_item_id: str | None = None
 
 
 class SincronizarMlItemRequest(BaseModel):
@@ -725,6 +916,8 @@ async def _atualizar_item_estoque(dados_req: AtualizarItemEstoqueRequest) -> dic
                     item["ganho_estimado_venda"] = round(float(dados_req.ganho_estimado_venda), 2)
                 if dados_req.imagem_ml is not None:
                     item["imagem_ml"] = _normalizar_url_imagem(dados_req.imagem_ml)
+                if dados_req.ml_item_id is not None:
+                    item["ml_item_id"] = _normalizar_mlb_id(dados_req.ml_item_id)
                 _recalcular_valores_venda(item)
                 _salvar_estoque_sync(dados)
                 return {"ok": True, "item": item}
@@ -747,8 +940,13 @@ async def _sincronizar_item_ml(local: str, item_id: str) -> dict:
             return {"ok": False, "error": "Produto não encontrado."}
         nome_item = str(alvo.get("nome") or "")
         compra_item = float(alvo.get("preco_compra") or 0.0)
+        mlb_vinculado = alvo.get("ml_item_id")
 
-    consulta_ml = await _buscar_dados_ml_produto(nome_item, preco_compra=compra_item)
+    consulta_ml = await _buscar_dados_ml_produto(
+        nome_item,
+        preco_compra=compra_item,
+        ml_item_id=mlb_vinculado,
+    )
     if not consulta_ml.get("ok"):
         return consulta_ml
 
@@ -756,6 +954,8 @@ async def _sincronizar_item_ml(local: str, item_id: str) -> dict:
         dados = _carregar_estoque_sync()
         for item in dados[local_limpo]:
             if item.get("id") == item_id:
+                if consulta_ml.get("item_id"):
+                    item["ml_item_id"] = consulta_ml["item_id"]
                 if consulta_ml.get("preco_medio_ml") is not None:
                     item["preco_medio_ml"] = consulta_ml["preco_medio_ml"]
                 if consulta_ml.get("ganho_estimado_venda") is not None:
@@ -1461,12 +1661,12 @@ async def estoque_mini_app():
           margin-top: 8px;
         }
         .venda-box input { padding: 7px 8px; font-size: 12px; }
-        .foto-box {
+        .vinculo-box {
           display: flex;
           gap: 6px;
           margin-top: 8px;
         }
-        .foto-box input { padding: 7px 8px; font-size: 12px; flex: 1; }
+        .vinculo-box input { padding: 7px 8px; font-size: 12px; flex: 1; }
         .acoes {
           display: flex;
           gap: 8px;
@@ -1544,6 +1744,7 @@ async def estoque_mini_app():
             <option value="sem categoria">sem categoria</option>
             <option value="geral">geral</option>
           </select>
+          <input class="full" id="mlb-add" type="text" placeholder="Anúncio ML opcional (ex: MLB123456789)" />
         </div>
         <button class="btn-add" onclick="adicionarItem()">Salvar no estoque</button>
       </div>
@@ -1668,13 +1869,7 @@ async def estoque_mini_app():
             document.getElementById("resumo-topo").textContent =
               `Sem estoque / Já vendidos: ${itens.length} item(ns)`;
 
-            let somaCompra = 0;
-            let somaVenda = 0;
-            let somaTaxa = 0;
-            let somaFinal = 0;
-            let somaLucro = 0;
-            let comVendaCount = 0;
-
+            let somaCompra = 0, somaVenda = 0, somaTaxa = 0, somaFinal = 0, somaLucro = 0, comVendaCount = 0;
             itens.forEach((it) => {
               const c = Number(it.preco_compra || 0);
               const v = (it.preco_venda !== null && it.preco_venda !== undefined) ? Number(it.preco_venda) : null;
@@ -1780,9 +1975,9 @@ async def estoque_mini_app():
                 <div class="linha">Preço de compra: <strong>${fmtBRL(item.preco_compra)}</strong></div>
                 <div class="linha">Preço médio no ML: <strong>${mediaMl !== null ? fmtBRL(mediaMl) : "—"}</strong></div>
                 <div class="linha">Quanto ganharia vendendo: <span class="${ganhoClasse}">${ganhoEst !== null ? fmtBRL(ganhoEst) : "—"}</span></div>
-                <div class="foto-box">
-                  <input id="foto-${item.id}" type="text" placeholder="URL da foto (https://...)" value="${item.imagem_ml || ""}" />
-                  <button class="btn-sm" onclick="salvarFoto('${guiaAtual}', '${item.id}')">Foto</button>
+                <div class="vinculo-box">
+                  <input id="mlb-${item.id}" type="text" placeholder="MLB do anúncio (ex: MLB123456)" value="${item.ml_item_id || ""}" />
+                  <button class="btn-sm" onclick="vincularMlb('${guiaAtual}', '${item.id}')">Vincular</button>
                 </div>
                 <div class="acoes">
                   <button class="btn-sm btn-ml" id="btn-ml-${item.id}" onclick="buscarMlItem('${guiaAtual}', '${item.id}')">Buscar ML</button>
@@ -1794,19 +1989,18 @@ async def estoque_mini_app():
           }).join("");
         }
 
-        async function salvarFoto(loc, itemId) {
-          const url = document.getElementById(`foto-${itemId}`).value.trim();
+        async function vincularMlb(loc, itemId) {
+          const mlb = document.getElementById(`mlb-${itemId}`).value.trim();
           const resp = await fetch("/api/estoque/atualizar-item", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ local: loc, item_id: itemId, imagem_ml: url })
+            body: JSON.stringify({ local: loc, item_id: itemId, ml_item_id: mlb })
           });
           const data = await resp.json();
           if (resp.ok && data.ok) {
-            setStatus("Foto salva.");
-            await carregar();
+            await buscarMlItem(loc, itemId);
           } else {
-            setStatus("Erro ao salvar foto.");
+            setStatus("Falha ao vincular MLB.");
           }
         }
 
@@ -1825,13 +2019,14 @@ async def estoque_mini_app():
             });
             const data = await resp.json();
             if (!resp.ok || !data.ok) {
-              setStatus(data.error || "Não foi possível puxar do ML.");
+              setStatus(data.error || "Não foi possível puxar.");
             } else {
-              setStatus(`ML: ${data.ml?.titulo_ml || "atualizado"}`);
+              const origem = data.ml?.origem || "ok";
+              setStatus(`Origem: ${origem}${data.ml?.item_id ? " (" + data.ml.item_id + ")" : ""}`);
             }
             await carregar();
           } catch (e) {
-            setStatus("Erro de rede ao consultar o ML.");
+            setStatus("Erro de rede ao consultar.");
           } finally {
             if (btn) {
               btn.textContent = "Buscar ML";
@@ -1858,7 +2053,7 @@ async def estoque_mini_app():
             if (!resp.ok || !data.ok) {
               setStatus(data.error || "Falha ao atualizar todos.");
             } else {
-              setStatus(`Atualizados: ${data.atualizados} · Falhas: ${data.falhas}${data.detalhe ? " (" + data.detalhe + ")" : ""}`);
+              setStatus(`Atualizados: ${data.atualizados} · Sem match: ${data.falhas}${data.detalhe ? " (" + data.detalhe + ")" : ""}`);
             }
             await carregar();
           } catch (e) {
@@ -1877,6 +2072,7 @@ async def estoque_mini_app():
           const preco_compra = parseFloat((document.getElementById("preco").value || "0").replace(",", "."));
           const local = document.getElementById("local-select").value;
           const divisao = document.getElementById("divisao-select").value;
+          const ml_item_id = document.getElementById("mlb-add").value.trim() || null;
 
           if (!nome || isNaN(preco_compra)) return;
 
@@ -1888,7 +2084,8 @@ async def estoque_mini_app():
               nome,
               quantidade: isNaN(quantidade) ? 1 : quantidade,
               preco_compra,
-              divisao
+              divisao,
+              ml_item_id
             })
           });
           const data = await resp.json();
@@ -1896,6 +2093,7 @@ async def estoque_mini_app():
           document.getElementById("nome").value = "";
           document.getElementById("preco").value = "";
           document.getElementById("qtd").value = "1";
+          document.getElementById("mlb-add").value = "";
           guiaAtual = local;
           await carregar();
 
@@ -1986,6 +2184,7 @@ async def post_estoque(dados: CriarItemEstoqueRequest):
             "preco_medio_ml": None,
             "ganho_estimado_venda": None,
             "imagem_ml": None,
+            "ml_item_id": _normalizar_mlb_id(dados.ml_item_id),
         }
         dados_atuais[local_limpo].append(novo_item)
         _salvar_estoque_sync(dados_atuais)
@@ -2058,8 +2257,8 @@ async def post_sincronizar_local_ml(dados: SincronizarMlLocalRequest):
 
 
 @app.get("/api/ml/buscar-produto")
-async def get_ml_buscar_produto(q: str, custo: float = 0.0):
-    res = await _buscar_dados_ml_produto(q, preco_compra=custo)
+async def get_ml_buscar_produto(q: str, custo: float = 0.0, ml_item_id: str | None = None):
+    res = await _buscar_dados_ml_produto(q, preco_compra=custo, ml_item_id=ml_item_id)
     if not res.get("ok"):
         return JSONResponse(status_code=400, content=res)
     return res
