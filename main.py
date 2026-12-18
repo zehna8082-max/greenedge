@@ -190,6 +190,18 @@ STOPWORDS_MATCH = {
     "inox", "110v", "127v", "220v", "bivolt", "volt", "volts", "original", "novo", "nova",
 }
 
+# Palavras genéricas que aparecem em muitos produtos diferentes (câmera, TV, caixa de som...)
+# e NÃO servem para provar que dois anúncios são o mesmo produto.
+GENERICAS_MATCH = {
+    "wifi", "wi-fi", "alexa", "audio", "4k", "2k", "8k", "hd", "fhd", "full", "uhd", "led", "smart",
+    "bluetooth", "gamer", "usb", "hdmi", "sem", "fio", "fios", "portatil", "digital", "profissional",
+    "kit", "pro", "plus", "max", "mini", "ultra", "controle", "remoto", "recarregavel", "bateria",
+    "tv", "polegadas", "pol", "inteligente", "externa", "interna", "casa", "residencial",
+    "seguranca", "camera", "projetor", "caixa", "som", "fone", "ouvido", "relogio", "carregador",
+    "cabo", "suporte", "universal", "android", "ios", "wireless", "anti", "mais", "unidade", "unidades",
+    "garantia", "lacrado", "importado", "nacional", "oficial", "premium", "super", "nova", "novo",
+}
+
 OFERTAS_EXEMPLO = [
     {"titulo": "Aspirador Vertical Portátil", "categoria": "Eletrodomésticos", "preco": 219.90, "custo": 129.00},
     {"titulo": "TV Stick Full HD", "categoria": "Eletrônicos, Áudio e Vídeo", "preco": 249.00, "custo": 145.00},
@@ -389,7 +401,7 @@ async def _ml_get_json(url: str, params: dict | None = None) -> tuple[int, dict 
 def _normalizar_url_imagem(url: str | None) -> str | None:
     if not url or not isinstance(url, str):
         return None
-    limpa = url.strip().replace("&", "&").replace("\\u0026", "&")
+    limpa = url.strip().replace("&amp;", "&").replace("\\u0026", "&")
     if limpa.startswith("//"):
         limpa = "https:" + limpa
     elif limpa.startswith("http://"):
@@ -620,7 +632,7 @@ async def _buscar_imagem_buscadores_alternativos(nome_produto: str) -> str | Non
             try:
                 r_bing = await client.get(f"https://www.bing.com/images/search?q={q}&form=HDRSC3", headers=headers)
                 if r_bing.status_code == 200 and r_bing.text:
-                   for m in re.finditer(r'"murl":"(https?://[^"]+)"', r_bing.text):
+                    for m in re.finditer(r'"murl":"(https?://[^"]+)"', r_bing.text):
                         u = _normalizar_url_imagem(urllib.parse.unquote(m.group(1)))
                         if u and not u.lower().endswith(".svg"):
                             return u
@@ -684,7 +696,12 @@ async def _buscar_imagem_buscadores_alternativos(nome_produto: str) -> str | Non
 
 
 def _pontuar_anuncio_catalogo(nome_produto: str, anuncio: dict) -> tuple[float, int]:
+    """Pontua o quanto um anúncio é o MESMO produto. Retorna (0, x) se não for confiável."""
     titulo = str(anuncio.get("title") or "")
+    return _pontuar_titulo_ml(nome_produto, titulo)
+
+
+def _pontuar_titulo_ml(nome_produto: str, titulo: str) -> tuple[float, int]:
     tokens_alvo = [t for t in _tokens_lista(nome_produto) if t not in MARCAS_COMUNS]
     tokens_anuncio = [t for t in _tokens_lista(titulo) if t not in MARCAS_COMUNS]
     set_alvo = set(tokens_alvo)
@@ -693,21 +710,32 @@ def _pontuar_anuncio_catalogo(nome_produto: str, anuncio: dict) -> tuple[float, 
     if not set_alvo or not set_anuncio:
         return (0.0, 0)
 
+    # só palavras que realmente distinguem o produto
+    dist_alvo = {t for t in set_alvo if t not in GENERICAS_MATCH}
+    dist_anuncio = {t for t in set_anuncio if t not in GENERICAS_MATCH}
+    inter_dist = len(dist_alvo & dist_anuncio)
     inter = len(set_alvo & set_anuncio)
+
     cod_alvo = _extrair_codigos_modelo(nome_produto)
     cod_anuncio = _extrair_codigos_modelo(titulo)
     cod_match = len(cod_alvo & cod_anuncio)
 
-    score = float(inter) * 2.0 + float(cod_match) * 5.0
+    if cod_alvo:
+        # O produto tem código de modelo (ex: MC510, A12): o anúncio TEM que ter o mesmo código.
+        if cod_match == 0:
+            return (0.0, inter)
+    else:
+        # Sem código: exige várias palavras distintivas em comum e boa cobertura.
+        if inter_dist < 3:
+            return (0.0, inter)
+        if inter_dist / max(1, len(dist_alvo)) < 0.6:
+            return (0.0, inter)
+
+    score = float(inter_dist) * 2.0 + float(inter - inter_dist) * 0.5 + float(cod_match) * 5.0
     if tokens_alvo and tokens_alvo[0] in set_anuncio:
         score += 2.5
-
-    cobertura = inter / max(1, min(len(set_alvo), len(set_anuncio)))
+    cobertura = inter_dist / max(1, len(dist_alvo))
     score += cobertura * 3.0
-
-    # Exige pelo menos 2 palavras úteis em comum OU código de modelo exato
-    if inter < 2 and cod_match == 0:
-        return (0.0, inter)
 
     return (round(score, 4), inter)
 
@@ -717,13 +745,21 @@ async def _buscar_dados_ml_produto(
     preco_compra: float = 0.0,
     ml_item_id: str | None = None,
     forcar_catalogo: bool = False,
+    validar_vinculo: bool = False,
 ) -> dict:
     cat = _detectar_categoria(nome_produto)
+    vinculo_descartado = False
     regra = _regra_por_categoria(cat)
 
     mlb_limpo = _normalizar_mlb_id(ml_item_id)
     if mlb_limpo:
         item_data = await _obter_item_ml_por_id(mlb_limpo)
+        if isinstance(item_data, dict) and validar_vinculo:
+            # vínculo feito automaticamente antes: confere se o título realmente bate com o produto
+            sc, _ = _pontuar_titulo_ml(nome_produto, str(item_data.get("title") or ""))
+            if sc <= 0:
+                item_data = None
+                vinculo_descartado = True
         if isinstance(item_data, dict):
             imagem_url = _extrair_foto_item_ml(item_data)
             preco_anuncio = item_data.get("price")
@@ -790,6 +826,7 @@ async def _buscar_dados_ml_produto(
         return {
             "ok": True,
             "origem": "web",
+            "vinculo_descartado": vinculo_descartado,
             "item_id": None,
             "titulo_ml": nome_produto,
             "imagem_ml": imagem_web,
@@ -801,6 +838,7 @@ async def _buscar_dados_ml_produto(
     return {
         "ok": True,
         "origem": "sem_match",
+        "vinculo_descartado": vinculo_descartado,
         "item_id": None,
         "titulo_ml": nome_produto,
         "imagem_ml": None,
@@ -1087,6 +1125,7 @@ async def _atualizar_item_estoque(dados_req: AtualizarItemEstoqueRequest) -> dic
                     item["imagem_ml"] = _normalizar_url_imagem(dados_req.imagem_ml)
                 if dados_req.ml_item_id is not None:
                     item["ml_item_id"] = _normalizar_mlb_id(dados_req.ml_item_id)
+                    item["ml_vinculo_manual"] = bool(item["ml_item_id"])
                 _recalcular_valores_venda(item)
                 _salvar_estoque_sync(dados)
                 return {"ok": True, "item": item}
@@ -1110,12 +1149,14 @@ async def _sincronizar_item_ml(local: str, item_id: str, forcar_catalogo: bool =
         nome_item = str(alvo.get("nome") or "")
         compra_item = float(alvo.get("preco_compra") or 0.0)
         mlb_vinculado = alvo.get("ml_item_id")
+        vinculo_manual = bool(alvo.get("ml_vinculo_manual"))
 
     consulta_ml = await _buscar_dados_ml_produto(
         nome_item,
         preco_compra=compra_item,
         ml_item_id=mlb_vinculado,
         forcar_catalogo=forcar_catalogo,
+        validar_vinculo=bool(mlb_vinculado) and not vinculo_manual,
     )
     if not consulta_ml.get("ok"):
         return consulta_ml
@@ -1124,8 +1165,16 @@ async def _sincronizar_item_ml(local: str, item_id: str, forcar_catalogo: bool =
         dados = _carregar_estoque_sync()
         for item in dados[local_limpo]:
             if item.get("id") == item_id:
+                if consulta_ml.get("vinculo_descartado"):
+                    # vínculo automático errado: limpa tudo que veio dele
+                    item["ml_item_id"] = None
+                    item["imagem_ml"] = None
+                    item["preco_medio_ml"] = None
+                    item["ganho_estimado_venda"] = None
                 if consulta_ml.get("item_id"):
                     item["ml_item_id"] = consulta_ml["item_id"]
+                if consulta_ml.get("origem") == "web" and consulta_ml.get("vinculo_descartado"):
+                    item["imagem_ml"] = consulta_ml.get("imagem_ml")
                 if consulta_ml.get("origem") in ("vinculo_mlb", "catalogo_ativo"):
                     item["preco_medio_ml"] = consulta_ml.get("preco_medio_ml")
                     item["ganho_estimado_venda"] = consulta_ml.get("ganho_estimado_venda")
@@ -2378,6 +2427,7 @@ async def post_estoque(dados: CriarItemEstoqueRequest):
             "ganho_estimado_venda": None,
             "imagem_ml": None,
             "ml_item_id": _normalizar_mlb_id(dados.ml_item_id),
+            "ml_vinculo_manual": bool(_normalizar_mlb_id(dados.ml_item_id)),
         }
         dados_atuais[local_limpo].append(novo_item)
         _salvar_estoque_sync(dados_atuais)
