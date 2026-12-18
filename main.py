@@ -620,7 +620,7 @@ async def _buscar_imagem_buscadores_alternativos(nome_produto: str) -> str | Non
             try:
                 r_bing = await client.get(f"https://www.bing.com/images/search?q={q}&form=HDRSC3", headers=headers)
                 if r_bing.status_code == 200 and r_bing.text:
-                    for m in re.finditer(r"murl":"(https?://[^&]+?)"", r_bing.text):
+                    for m in re.finditer(r'"murl":"(https?://[^"]+)"', r_bing.text):
                         u = _normalizar_url_imagem(urllib.parse.unquote(m.group(1)))
                         if u and not u.lower().endswith(".svg"):
                             return u
