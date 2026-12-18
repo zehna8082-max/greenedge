@@ -298,13 +298,13 @@ async def _obter_access_token_ml() -> str | None:
 
 async def _ml_get_json(url: str, params: dict | None = None) -> tuple[int, dict]:
     token = await _obter_access_token_ml()
-    if not token:
-        return 401, {"error": "access_token do Mercado Livre ausente"}
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
 
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
     async with httpx.AsyncClient(timeout=20.0) as client:
         resp = await client.get(url, headers=headers, params=params)
-        if resp.status_code == 401:
+        if resp.status_code == 401 and token:
             renovado = await _renovar_token_ml()
             if renovado.get("ok"):
                 novo_token = renovado["tokens"].get("access_token")
@@ -318,6 +318,96 @@ async def _ml_get_json(url: str, params: dict | None = None) -> tuple[int, dict]
         except Exception:
             body = {"raw": resp.text}
         return resp.status_code, body
+
+
+def _limpar_consulta_busca(nome_produto: str) -> str:
+    texto = re.sub(r"[^\w\sÀ-ÿ\"-]", " ", nome_produto or "")
+    texto = " ".join(texto.split())
+    palavras = texto.split(" ")
+    if len(palavras) > 10:
+        texto = " ".join(palavras[:10])
+    return texto.strip()
+
+
+def _normalizar_url_imagem_ml(url: str | None) -> str | None:
+    if not url or not isinstance(url, str):
+        return None
+    limpa = url.strip()
+    if limpa.startswith("http://"):
+        limpa = "https://" + limpa[7:]
+    if limpa.startswith("https://"):
+        return limpa
+    return None
+
+
+async def _buscar_dados_ml_produto(nome_produto: str, preco_compra: float = 0.0) -> dict:
+    consulta = _limpar_consulta_busca(nome_produto)
+    if not consulta:
+        return {"ok": False, "error": "Nome de produto vazio."}
+
+    status_code, data = await _ml_get_json(
+        "https://api.mercadolibre.com/sites/MLB/search",
+        params={"q": consulta, "limit": 12},
+    )
+
+    resultados = data.get("results") if isinstance(data, dict) and isinstance(data.get("results"), list) else []
+    precos: list[float] = []
+    imagem_url: str | None = None
+    titulo_ml: str | None = None
+    link_ml: str | None = None
+
+    for r in resultados:
+        if not isinstance(r, dict):
+            continue
+        p = r.get("price")
+        try:
+            p_val = float(p)
+            if p_val > 0:
+                precos.append(p_val)
+        except (TypeError, ValueError):
+            pass
+
+        if not imagem_url:
+            thumb = r.get("thumbnail")
+            img_norm = _normalizar_url_imagem_ml(thumb)
+            if img_norm:
+                imagem_url = img_norm
+                titulo_ml = r.get("title")
+                link_ml = r.get("permalink")
+
+    if not precos:
+        return {
+            "ok": False,
+            "error": "Sem resultados de preço na API do ML.",
+            "ml_status": status_code,
+            "consulta": consulta,
+        }
+
+    precos_ord = sorted(precos)
+    if len(precos_ord) >= 6:
+        corte = max(1, len(precos_ord) // 5)
+        aparados = precos_ord[corte:-corte] if len(precos_ord) > 2 * corte else precos_ord
+    else:
+        aparados = precos_ord
+
+    preco_medio = round(sum(aparados) / len(aparados), 2)
+    cat = _detectar_categoria(nome_produto)
+    regra = _regra_por_categoria(cat)
+    comissao = preco_medio * (regra["classico_pct"] / 100.0)
+    frete = regra["frete_padrao_calc"]
+    ganho_estimado = round(preco_medio - comissao - frete - float(preco_compra or 0.0), 2)
+
+    return {
+        "ok": True,
+        "consulta": consulta,
+        "preco_medio_ml": preco_medio,
+        "ganho_estimado_venda": ganho_estimado,
+        "imagem_ml": imagem_url,
+        "titulo_ml": titulo_ml,
+        "link_ml": link_ml,
+        "categoria_detectada": cat,
+        "amostras": len(aparados),
+    }
 
 
 def _normalizar_divisao(valor: str | None, nome_item: str = "") -> str:
@@ -352,6 +442,8 @@ def _recalcular_valores_venda(item: dict) -> dict:
         item["taxa"] = taxa
         item["preco_final"] = round(venda - taxa, 2)
         item["lucro"] = round(venda - taxa - compra, 2)
+
+    item["imagem_ml"] = _normalizar_url_imagem_ml(item.get("imagem_ml"))
 
     media_ml_raw = item.get("preco_medio_ml")
     if media_ml_raw is not None and media_ml_raw != "":
@@ -421,6 +513,17 @@ class AtualizarItemEstoqueRequest(BaseModel):
     preco_compra: float | None = None
     preco_medio_ml: float | None = None
     ganho_estimado_venda: float | None = None
+    imagem_ml: str | None = None
+
+
+class SincronizarMlItemRequest(BaseModel):
+    local: str
+    item_id: str
+
+
+class SincronizarMlLocalRequest(BaseModel):
+    local: str
+    apenas_sem_dados: bool = True
 
 
 def _salvar_estoque_sync(dados: dict):
@@ -575,10 +678,81 @@ async def _atualizar_item_estoque(dados_req: AtualizarItemEstoqueRequest) -> dic
                         item["ganho_estimado_venda"] = None
                 if dados_req.ganho_estimado_venda is not None:
                     item["ganho_estimado_venda"] = round(float(dados_req.ganho_estimado_venda), 2)
+                if dados_req.imagem_ml is not None:
+                    item["imagem_ml"] = _normalizar_url_imagem_ml(dados_req.imagem_ml)
                 _recalcular_valores_venda(item)
                 _salvar_estoque_sync(dados)
                 return {"ok": True, "item": item}
         return {"ok": False, "erro": "Produto não encontrado."}
+
+
+async def _sincronizar_item_ml(local: str, item_id: str) -> dict:
+    local_limpo = (local or "").strip().lower()
+    if local_limpo not in ("canoas", "mgo"):
+        return {"ok": False, "error": "Local inválido."}
+
+    async with ESTOQUE_LOCK:
+        dados = _carregar_estoque_sync()
+        alvo = None
+        for item in dados[local_limpo]:
+            if item.get("id") == item_id:
+                alvo = item
+                break
+        if alvo is None:
+            return {"ok": False, "error": "Produto não encontrado."}
+        nome_item = str(alvo.get("nome") or "")
+        compra_item = float(alvo.get("preco_compra") or 0.0)
+
+    consulta_ml = await _buscar_dados_ml_produto(nome_item, preco_compra=compra_item)
+    if not consulta_ml.get("ok"):
+        return consulta_ml
+
+    async with ESTOQUE_LOCK:
+        dados = _carregar_estoque_sync()
+        for item in dados[local_limpo]:
+            if item.get("id") == item_id:
+                item["preco_medio_ml"] = consulta_ml["preco_medio_ml"]
+                item["ganho_estimado_venda"] = consulta_ml["ganho_estimado_venda"]
+                if consulta_ml.get("imagem_ml"):
+                    item["imagem_ml"] = consulta_ml["imagem_ml"]
+                _recalcular_valores_venda(item)
+                _salvar_estoque_sync(dados)
+                return {"ok": True, "item": item, "ml": consulta_ml}
+
+    return {"ok": False, "error": "Produto não encontrado após busca."}
+
+
+async def _sincronizar_local_ml(local: str, apenas_sem_dados: bool = True) -> dict:
+    local_limpo = (local or "").strip().lower()
+    if local_limpo not in ("canoas", "mgo"):
+        return {"ok": False, "error": "Local inválido."}
+
+    async with ESTOQUE_LOCK:
+        dados = _carregar_estoque_sync()
+        candidatos = []
+        for item in dados[local_limpo]:
+            if int(item.get("quantidade") or 0) <= 0:
+                continue
+            sem_media = item.get("preco_medio_ml") is None
+            sem_img = not item.get("imagem_ml")
+            if not apenas_sem_dados or sem_media or sem_img:
+                candidatos.append(item.get("id"))
+
+    atualizados = 0
+    falhas = 0
+    for item_id in candidatos[:20]:
+        res = await _sincronizar_item_ml(local_limpo, item_id)
+        if res.get("ok"):
+            atualizados += 1
+        else:
+            falhas += 1
+
+    return {
+        "ok": True,
+        "processados": len(candidatos[:20]),
+        "atualizados": atualizados,
+        "falhas": falhas,
+    }
 
 
 def _regra_por_categoria(categoria: str) -> dict:
@@ -1061,6 +1235,17 @@ async def estoque_mini_app():
         }
         h1 { font-size: 20px; }
         .sub { font-size: 12px; color: #8da397; margin-top: 2px; }
+        .btn-sync-all {
+          padding: 8px 11px;
+          border-radius: 8px;
+          border: 1px solid rgba(52, 211, 153, 0.35);
+          background: rgba(52, 211, 153, 0.14);
+          color: #34d399;
+          font-size: 12px;
+          font-weight: 700;
+          cursor: pointer;
+          white-space: nowrap;
+        }
         .tabs {
           display: grid;
           grid-template-columns: 1fr 1fr 1fr;
@@ -1161,6 +1346,40 @@ async def estoque_mini_app():
           padding: 13px;
           margin-bottom: 10px;
         }
+        .item-header {
+          display: flex;
+          gap: 10px;
+          align-items: flex-start;
+          margin-bottom: 8px;
+        }
+        .item-thumb {
+          width: 64px;
+          height: 64px;
+          border-radius: 8px;
+          object-fit: cover;
+          background: #0b110e;
+          border: 1px solid rgba(255, 255, 255, 0.12);
+          flex-shrink: 0;
+        }
+        .item-thumb-placeholder {
+          width: 64px;
+          height: 64px;
+          border-radius: 8px;
+          background: #0b110e;
+          border: 1px dashed rgba(255, 255, 255, 0.16);
+          color: #72877c;
+          font-size: 10px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          text-align: center;
+          padding: 4px;
+          flex-shrink: 0;
+        }
+        .item-body {
+          flex: 1;
+          min-width: 0;
+        }
         .item-top {
           display: flex;
           justify-content: space-between;
@@ -1191,7 +1410,7 @@ async def estoque_mini_app():
           border: 1px solid rgba(59, 130, 246, 0.28);
           padding: 2px 8px;
           border-radius: 999px;
-          margin-bottom: 8px;
+          margin-bottom: 6px;
         }
         .linha {
           font-size: 13px;
@@ -1236,6 +1455,11 @@ async def estoque_mini_app():
           font-weight: 600;
           cursor: pointer;
         }
+        .btn-ml {
+          background: rgba(59, 130, 246, 0.18);
+          border-color: rgba(59, 130, 246, 0.4);
+          color: #bfdbfe;
+        }
         .vazio {
           text-align: center;
           color: #8da397;
@@ -1250,6 +1474,7 @@ async def estoque_mini_app():
           <h1>Estoque</h1>
           <div class="sub" id="resumo-topo">Carregando...</div>
         </div>
+        <button class="btn-sync-all" id="btn-sync-all" onclick="sincronizarLocal()">Atualizar todos (ML)</button>
       </div>
 
       <div class="tabs">
@@ -1324,10 +1549,20 @@ async def estoque_mini_app():
           return d;
         }
 
+        function renderThumb(item) {
+          if (item.imagem_ml) {
+            return `<img class="item-thumb" src="${item.imagem_ml}" alt="Produto" loading="lazy" onerror="this.outerHTML='<div class=\\'item-thumb-placeholder\\'>Sem foto</div>'" />`;
+          }
+          return `<div class="item-thumb-placeholder">Sem foto ML</div>`;
+        }
+
         function selecionarGuia(guia) {
           guiaAtual = guia;
           if (guia === "canoas" || guia === "mgo") {
             document.getElementById("local-select").value = guia;
+            document.getElementById("btn-sync-all").style.display = "inline-block";
+          } else {
+            document.getElementById("btn-sync-all").style.display = "none";
           }
           document.getElementById("tab-canoas").classList.toggle("active", guia === "canoas");
           document.getElementById("tab-mgo").classList.toggle("active", guia === "mgo");
@@ -1446,11 +1681,16 @@ async def estoque_mini_app():
 
               return `
                 <div class="item">
-                  <div class="item-top">
-                    <div class="item-nome">${item.nome}</div>
-                    <div class="qtd-badge zero">Qtd: 0</div>
+                  <div class="item-header">
+                    ${renderThumb(item)}
+                    <div class="item-body">
+                      <div class="item-top">
+                        <div class="item-nome">${item.nome}</div>
+                        <div class="qtd-badge zero">Qtd: 0</div>
+                      </div>
+                      <div class="tag-div">${obterDivisao(item)}</div>
+                    </div>
                   </div>
-                  <div class="tag-div">${obterDivisao(item)}</div>
                   <div class="linha">Preço de compra: <strong>${fmtBRL(compra)}</strong></div>
                   <div class="linha">Preço de venda: <strong>${venda !== null ? fmtBRL(venda) : "—"}</strong></div>
                   <div class="linha">Taxa: <strong>${venda !== null ? fmtBRL(taxa) : "—"}</strong></div>
@@ -1493,16 +1733,22 @@ async def estoque_mini_app():
             const qtdNum = Number(item.quantidade || 0);
             const mediaMl = (item.preco_medio_ml !== null && item.preco_medio_ml !== undefined) ? Number(item.preco_medio_ml) : null;
             const ganhoEst = (item.ganho_estimado_venda !== null && item.ganho_estimado_venda !== undefined) ? Number(item.ganho_estimado_venda) : null;
+            const ganhoClasse = ganhoEst === null ? "" : (ganhoEst >= 0 ? "lucro-ok" : "lucro-neg");
             return `
               <div class="item">
-                <div class="item-top">
-                  <div class="item-nome">${item.nome}</div>
-                  <div class="qtd-badge">Qtd: ${qtdNum}</div>
+                <div class="item-header">
+                  ${renderThumb(item)}
+                  <div class="item-body">
+                    <div class="item-top">
+                      <div class="item-nome">${item.nome}</div>
+                      <div class="qtd-badge">Qtd: ${qtdNum}</div>
+                    </div>
+                    <div class="tag-div">${obterDivisao(item)}</div>
+                  </div>
                 </div>
-                <div class="tag-div">${obterDivisao(item)}</div>
                 <div class="linha">Preço de compra: <strong>${fmtBRL(item.preco_compra)}</strong></div>
                 <div class="linha">Preço médio no ML: <strong>${mediaMl !== null ? fmtBRL(mediaMl) : "—"}</strong></div>
-                <div class="linha">Quanto ganharia vendendo: <strong>${ganhoEst !== null ? fmtBRL(ganhoEst) : "—"}</strong></div>
+                <div class="linha">Quanto ganharia vendendo: <span class="${ganhoClasse}">${ganhoEst !== null ? fmtBRL(ganhoEst) : "—"}</span></div>
                 <div class="edit-box">
                   <input id="compra-${item.id}" type="number" step="0.01" placeholder="Compra" value="${Number(item.preco_compra || 0)}" />
                   <input id="qtd-exata-${item.id}" type="number" step="1" min="0" placeholder="Qtd" value="${qtdNum}" />
@@ -1510,12 +1756,56 @@ async def estoque_mini_app():
                   <button class="btn-sm" onclick="salvarItemRapido('${guiaAtual}', '${item.id}')">Salvar</button>
                 </div>
                 <div class="acoes">
+                  <button class="btn-sm btn-ml" id="btn-ml-${item.id}" onclick="buscarMlItem('${guiaAtual}', '${item.id}')">Buscar ML</button>
                   <button class="btn-sm" onclick="baixarUm('${guiaAtual}', '${item.id}')">-1 (venda)</button>
                   <button class="btn-sm" onclick="reporUm('${guiaAtual}', '${item.id}')">+1 estoque</button>
                 </div>
               </div>
             `;
           }).join("");
+        }
+
+        async function buscarMlItem(loc, itemId) {
+          const btn = document.getElementById(`btn-ml-${itemId}`);
+          if (btn) {
+            btn.textContent = "Buscando...";
+            btn.disabled = true;
+          }
+          try {
+            await fetch("/api/estoque/sincronizar-ml", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ local: loc, item_id: itemId })
+            });
+            await carregar();
+          } finally {
+            if (btn) {
+              btn.textContent = "Buscar ML";
+              btn.disabled = false;
+            }
+          }
+        }
+
+        async function sincronizarLocal() {
+          if (guiaAtual !== "canoas" && guiaAtual !== "mgo") return;
+          const btn = document.getElementById("btn-sync-all");
+          if (btn) {
+            btn.textContent = "Atualizando...";
+            btn.disabled = true;
+          }
+          try {
+            await fetch("/api/estoque/sincronizar-ml-local", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ local: guiaAtual, apenas_sem_dados: true })
+            });
+            await carregar();
+          } finally {
+            if (btn) {
+              btn.textContent = "Atualizar todos (ML)";
+              btn.disabled = false;
+            }
+          }
         }
 
         async function adicionarItem() {
@@ -1527,7 +1817,7 @@ async def estoque_mini_app():
 
           if (!nome || isNaN(preco_compra)) return;
 
-          await fetch("/api/estoque", {
+          const resp = await fetch("/api/estoque", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -1538,12 +1828,17 @@ async def estoque_mini_app():
               divisao
             })
           });
+          const data = await resp.json();
 
           document.getElementById("nome").value = "";
           document.getElementById("preco").value = "";
           document.getElementById("qtd").value = "1";
           guiaAtual = local;
           await carregar();
+
+          if (data && data.ok && data.item && data.item.id) {
+            await buscarMlItem(local, data.item.id);
+          }
         }
 
         async function baixarUm(loc, itemId) {
@@ -1650,6 +1945,7 @@ async def post_estoque(dados: CriarItemEstoqueRequest):
             "vendido_em": agora_ms if max(0, int(dados.quantidade)) == 0 else None,
             "preco_medio_ml": None,
             "ganho_estimado_venda": None,
+            "imagem_ml": None,
         }
         dados_atuais[local_limpo].append(novo_item)
         _salvar_estoque_sync(dados_atuais)
@@ -1700,6 +1996,30 @@ async def post_atualizar_venda(dados: AtualizarVendaItemRequest):
 @app.post("/api/estoque/atualizar-item")
 async def post_atualizar_item(dados: AtualizarItemEstoqueRequest):
     res = await _atualizar_item_estoque(dados)
+    if not res.get("ok"):
+        return JSONResponse(status_code=400, content=res)
+    return res
+
+
+@app.post("/api/estoque/sincronizar-ml")
+async def post_sincronizar_item_ml(dados: SincronizarMlItemRequest):
+    res = await _sincronizar_item_ml(dados.local, dados.item_id)
+    if not res.get("ok"):
+        return JSONResponse(status_code=400, content=res)
+    return res
+
+
+@app.post("/api/estoque/sincronizar-ml-local")
+async def post_sincronizar_local_ml(dados: SincronizarMlLocalRequest):
+    res = await _sincronizar_local_ml(dados.local, apenas_sem_dados=dados.apenas_sem_dados)
+    if not res.get("ok"):
+        return JSONResponse(status_code=400, content=res)
+    return res
+
+
+@app.get("/api/ml/buscar-produto")
+async def get_ml_buscar_produto(q: str, custo: float = 0.0):
+    res = await _buscar_dados_ml_produto(q, preco_compra=custo)
     if not res.get("ok"):
         return JSONResponse(status_code=400, content=res)
     return res
