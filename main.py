@@ -148,6 +148,7 @@ PALAVRAS_CATEGORIA_ML = {
         "cafeteira", "batedeira", "sanduicheira", "torradeira", "mixer", "purificador",
         "chaleira elétrica", "ferro de passar", "passadeira", "extrator",
         "geladeira", "micro-ondas", "microondas", "lava e seca", "lavadora",
+        "ventilador",
     ],
     "Casa, Móveis e Decoração": [
         "panela", "frigideira", "jogo de jantar", "faqueiro", "travesseiro",
@@ -166,6 +167,23 @@ PALAVRAS_CATEGORIA_ML = {
     "Beleza e Cuidado Pessoal": [
         "barbeador", "aparador", "massageador",
     ],
+}
+
+GRUPOS_PRODUTO: dict[str, set[str]] = {
+    "ventilador": {"ventilador", "ventiladores", "circulador"},
+    "batedeira": {"batedeira", "planetaria", "planetária"},
+    "airfryer": {"airfryer", "fritadeira", "fryer"},
+    "liquidificador": {"liquidificador", "mixer"},
+    "cafeteira": {"cafeteira", "espresso", "expresso"},
+    "aspirador": {"aspirador", "robo", "robô"},
+    "ferro": {"ferro", "passadeira", "vaporizador"},
+    "tv": {"tv", "televisor", "televisao", "televisão", "smart"},
+    "fone": {"fone", "headphone", "earbuds", "tws", "headset"},
+    "caixa_som": {"caixa", "soundbar", "jbl", "speaker", "alexa", "echo"},
+    "monitor": {"monitor"},
+    "notebook": {"notebook", "laptop"},
+    "celular": {"celular", "smartphone", "iphone", "galaxy", "redmi", "poco", "motorola"},
+    "ferramenta": {"furadeira", "parafusadeira", "esmerilhadeira", "serra", "martelete", "trena", "lixadeira"},
 }
 
 STOPWORDS_MATCH = {
@@ -381,7 +399,28 @@ def _normalizar_url_imagem(url: str | None) -> str | None:
     if not limpa.startswith("https://"):
         return None
     baixo = limpa.lower()
-    if any(x in baixo for x in ("doubleclick", "googlesyndication", "pixel", "tracking", "sprite", "logo", "favicon")):
+    if any(
+        x in baixo
+        for x in (
+            "doubleclick",
+            "googlesyndication",
+            "pixel",
+            "tracking",
+            "sprite",
+            "logo",
+            "favicon",
+            "avatar",
+            "icon",
+            "banner",
+            "w=16",
+            "w=24",
+            "w=32",
+            "w=48",
+            "64x64",
+            "32x32",
+            "16x16",
+        )
+    ):
         return None
     return limpa
 
@@ -410,14 +449,25 @@ def _tokens_lista(texto: str) -> list[str]:
     return [p for p in limpo.split() if len(p) >= 2 and p not in STOPWORDS_MATCH]
 
 
+def _detectar_grupos_produto(texto: str) -> set[str]:
+    tokens = set(_tokens_lista(texto))
+    grupos: set[str] = set()
+    for nome_grupo, palavras in GRUPOS_PRODUTO.items():
+        if tokens & palavras:
+            grupos.add(nome_grupo)
+    return grupos
+
+
 def _variacoes_consulta(nome_produto: str) -> list[list[str]]:
     tokens = _tokens_lista(nome_produto)
     if not tokens:
         return []
     variacoes: list[list[str]] = [tokens]
-    if len(tokens) >= 8:
+    if len(tokens) >= 10:
         variacoes.append(tokens[:-4])
-    if len(tokens) >= 5:
+    elif len(tokens) >= 7:
+        variacoes.append(tokens[:-3])
+    elif len(tokens) >= 5:
         variacoes.append(tokens[:-2])
     if len(tokens) >= 4:
         variacoes.append(tokens[:4])
@@ -470,10 +520,10 @@ async def _listar_anuncios_proprios_ml(user_id: str) -> list[dict]:
 
 
 async def _buscar_imagem_buscadores_alternativos(nome_produto: str) -> str | None:
-    consultas = [nome_produto.strip()]
     variacoes = _variacoes_consulta(nome_produto)
+    consultas: list[str] = [nome_produto.strip()]
     if len(variacoes) > 1:
-        consultas.append(" ".join(variacoes[-1]))
+        consultas.append(" ".join(variacoes[1]))
 
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -490,11 +540,11 @@ async def _buscar_imagem_buscadores_alternativos(nome_produto: str) -> str | Non
                 if r_bing.status_code == 200 and r_bing.text:
                     for m in re.finditer(r"murl":"(https?://[^&]+?)"", r_bing.text):
                         u = _normalizar_url_imagem(urllib.parse.unquote(m.group(1)))
-                        if u:
+                        if u and not u.lower().endswith(".svg"):
                             return u
                     for m in re.finditer(r'"murl":"(https?://[^"]+)"', r_bing.text):
                         u = _normalizar_url_imagem(m.group(1).replace("\\/", "/"))
-                        if u:
+                        if u and not u.lower().endswith(".svg"):
                             return u
             except Exception:
                 pass
@@ -505,7 +555,7 @@ async def _buscar_imagem_buscadores_alternativos(nome_produto: str) -> str | Non
                 if r_yah.status_code == 200 and r_yah.text:
                     for m in re.finditer(r"imgurl=([^&\"']+)", r_yah.text):
                         u = _normalizar_url_imagem(urllib.parse.unquote(m.group(1)))
-                        if u:
+                        if u and not u.lower().endswith(".svg"):
                             return u
             except Exception:
                 pass
@@ -518,7 +568,18 @@ async def _buscar_imagem_buscadores_alternativos(nome_produto: str) -> str | Non
                         alvo = urllib.parse.unquote(m.group(1))
                         if not alvo.startswith("https://"):
                             continue
-                        if any(d in alvo for d in ("duckduckgo.com", "youtube.com", "google.com", "facebook.com", "instagram.com")):
+                        if any(
+                            d in alvo
+                            for d in (
+                                "duckduckgo.com",
+                                "youtube.com",
+                                "google.com",
+                                "facebook.com",
+                                "instagram.com",
+                                "wikipedia.org",
+                                "wikimedia.org",
+                            )
+                        ):
                             continue
                         try:
                             sub = await client.get(alvo, headers=headers, timeout=5.0)
@@ -530,7 +591,7 @@ async def _buscar_imagem_buscadores_alternativos(nome_produto: str) -> str | Non
                                 )
                                 if og:
                                     u = _normalizar_url_imagem(og.group(1))
-                                    if u:
+                                    if u and not u.lower().endswith(".svg"):
                                         return u
                         except Exception:
                             continue
@@ -575,6 +636,7 @@ async def _buscar_dados_ml_produto(
                 "categoria_detectada": cat,
             }
 
+    grupos_alvo = _detectar_grupos_produto(nome_produto)
     user_id = await _obter_user_id_ml()
     melhor_item: dict | None = None
     melhor_ratio = 0.0
@@ -587,12 +649,20 @@ async def _buscar_dados_ml_produto(
             set_alvo = set(tokens_alvo)
             for item_data in anuncios:
                 titulo = str(item_data.get("title") or "")
+                grupos_anuncio = _detectar_grupos_produto(titulo)
+                # Se o produto tem tipo identificado (ex: ventilador), exige mesmo tipo e não permite conflito de tipo
+                if grupos_alvo:
+                    if not (grupos_alvo & grupos_anuncio):
+                        continue
+                    if grupos_anuncio - grupos_alvo:
+                        continue
+
                 set_anuncio = set(_tokens_lista(titulo))
                 if not set_alvo or not set_anuncio:
                     continue
                 inter = len(set_alvo & set_anuncio)
                 ratio = inter / max(1, len(set_alvo))
-                if inter >= 2 and ratio >= 0.45 and (ratio > melhor_ratio or (ratio == melhor_ratio and inter > melhor_inter)):
+                if inter >= 2 and ratio >= 0.50 and (ratio > melhor_ratio or (ratio == melhor_ratio and inter > melhor_inter)):
                     melhor_ratio = ratio
                     melhor_inter = inter
                     melhor_item = item_data
@@ -623,6 +693,7 @@ async def _buscar_dados_ml_produto(
             "categoria_detectada": cat,
         }
 
+    # Sem anúncio compatível no ML: não pega preço de outro produto, apenas tenta foto na web
     imagem_web = await _buscar_imagem_buscadores_alternativos(nome_produto)
     if imagem_web:
         return {
@@ -637,9 +708,14 @@ async def _buscar_dados_ml_produto(
         }
 
     return {
-        "ok": False,
-        "error": "Sem anúncio compatível no ML e sem foto encontrada nos buscadores.",
-        "consulta": nome_produto,
+        "ok": True,
+        "origem": "sem_match",
+        "item_id": None,
+        "titulo_ml": nome_produto,
+        "imagem_ml": None,
+        "preco_medio_ml": None,
+        "ganho_estimado_venda": None,
+        "categoria_detectada": cat,
     }
 
 
@@ -759,7 +835,7 @@ class SincronizarMlItemRequest(BaseModel):
 
 class SincronizarMlLocalRequest(BaseModel):
     local: str
-    apenas_sem_dados: bool = True
+    apenas_sem_dados: bool = False
 
 
 def _salvar_estoque_sync(dados: dict):
@@ -956,12 +1032,9 @@ async def _sincronizar_item_ml(local: str, item_id: str) -> dict:
             if item.get("id") == item_id:
                 if consulta_ml.get("item_id"):
                     item["ml_item_id"] = consulta_ml["item_id"]
-                if consulta_ml.get("preco_medio_ml") is not None:
-                    item["preco_medio_ml"] = consulta_ml["preco_medio_ml"]
-                if consulta_ml.get("ganho_estimado_venda") is not None:
-                    item["ganho_estimado_venda"] = consulta_ml["ganho_estimado_venda"]
-                if consulta_ml.get("imagem_ml"):
-                    item["imagem_ml"] = consulta_ml["imagem_ml"]
+                item["preco_medio_ml"] = consulta_ml.get("preco_medio_ml")
+                item["ganho_estimado_venda"] = consulta_ml.get("ganho_estimado_venda")
+                item["imagem_ml"] = consulta_ml.get("imagem_ml")
                 _recalcular_valores_venda(item)
                 _salvar_estoque_sync(dados)
                 return {"ok": True, "item": item, "ml": consulta_ml}
@@ -969,7 +1042,7 @@ async def _sincronizar_item_ml(local: str, item_id: str) -> dict:
     return {"ok": False, "error": "Produto não encontrado após busca."}
 
 
-async def _sincronizar_local_ml(local: str, apenas_sem_dados: bool = True) -> dict:
+async def _sincronizar_local_ml(local: str, apenas_sem_dados: bool = False) -> dict:
     local_limpo = (local or "").strip().lower()
     if local_limpo not in ("canoas", "mgo"):
         return {"ok": False, "error": "Local inválido."}
@@ -985,7 +1058,7 @@ async def _sincronizar_local_ml(local: str, apenas_sem_dados: bool = True) -> di
             if not apenas_sem_dados or sem_media or sem_img:
                 candidatos.append(item.get("id"))
 
-    lote = candidatos[:5]
+    lote = candidatos[:10]
     atualizados = 0
     falhas = 0
     ultimo_erro = ""
@@ -2042,18 +2115,18 @@ async def estoque_mini_app():
             btn.textContent = "Atualizando...";
             btn.disabled = true;
           }
-          setStatus("Consultando seus anúncios no ML...");
+          setStatus("Revalidando todos os itens com trava de tipo...");
           try {
             const resp = await fetch("/api/estoque/sincronizar-ml-local", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ local: guiaAtual, apenas_sem_dados: true })
+              body: JSON.stringify({ local: guiaAtual, apenas_sem_dados: false })
             });
             const data = await resp.json();
             if (!resp.ok || !data.ok) {
               setStatus(data.error || "Falha ao atualizar todos.");
             } else {
-              setStatus(`Atualizados: ${data.atualizados} · Sem match: ${data.falhas}${data.detalhe ? " (" + data.detalhe + ")" : ""}`);
+              setStatus(`Atualizados: ${data.atualizados} · Falhas: ${data.falhas}${data.detalhe ? " (" + data.detalhe + ")" : ""}`);
             }
             await carregar();
           } catch (e) {
