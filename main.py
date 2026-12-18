@@ -320,15 +320,6 @@ async def _ml_get_json(url: str, params: dict | None = None) -> tuple[int, dict]
         return resp.status_code, body
 
 
-def _limpar_consulta_busca(nome_produto: str) -> str:
-    texto = re.sub(r"[^\w\sÀ-ÿ\"-]", " ", nome_produto or "")
-    texto = " ".join(texto.split())
-    palavras = texto.split(" ")
-    if len(palavras) > 10:
-        texto = " ".join(palavras[:10])
-    return texto.strip()
-
-
 def _normalizar_url_imagem_ml(url: str | None) -> str | None:
     if not url or not isinstance(url, str):
         return None
@@ -340,73 +331,105 @@ def _normalizar_url_imagem_ml(url: str | None) -> str | None:
     return None
 
 
+def _tokens_palavras(texto: str) -> set[str]:
+    limpo = re.sub(r"[^\w\sÀ-ÿ]", " ", (texto or "").lower())
+    return {p for p in limpo.split() if len(p) >= 2}
+
+
+async def _obter_user_id_ml() -> str | None:
+    async with ML_TOKEN_LOCK:
+        ml = TOKENS.get("ml") or _carregar_ml_tokens_sync()
+    uid = ml.get("user_id")
+    if uid:
+        return str(uid)
+    st, me = await _ml_get_json("https://api.mercadolibre.com/users/me")
+    if st == 200 and isinstance(me, dict) and me.get("id"):
+        uid_str = str(me["id"])
+        async with ML_TOKEN_LOCK:
+            ml["user_id"] = uid_str
+            TOKENS["ml"] = ml
+            _salvar_ml_tokens_sync(ml)
+        return uid_str
+    return None
+
+
 async def _buscar_dados_ml_produto(nome_produto: str, preco_compra: float = 0.0) -> dict:
-    consulta = _limpar_consulta_busca(nome_produto)
-    if not consulta:
-        return {"ok": False, "error": "Nome de produto vazio."}
+    user_id = await _obter_user_id_ml()
+    if not user_id:
+        return {"ok": False, "error": "Conta do Mercado Livre não conectada."}
 
-    status_code, data = await _ml_get_json(
-        "https://api.mercadolibre.com/sites/MLB/search",
-        params={"q": consulta, "limit": 12},
+    st_ids, ids_data = await _ml_get_json(
+        f"https://api.mercadolibre.com/users/{user_id}/items/search",
+        params={"limit": 50},
     )
-
-    resultados = data.get("results") if isinstance(data, dict) and isinstance(data.get("results"), list) else []
-    precos: list[float] = []
-    imagem_url: str | None = None
-    titulo_ml: str | None = None
-    link_ml: str | None = None
-
-    for r in resultados:
-        if not isinstance(r, dict):
-            continue
-        p = r.get("price")
-        try:
-            p_val = float(p)
-            if p_val > 0:
-                precos.append(p_val)
-        except (TypeError, ValueError):
-            pass
-
-        if not imagem_url:
-            thumb = r.get("thumbnail")
-            img_norm = _normalizar_url_imagem_ml(thumb)
-            if img_norm:
-                imagem_url = img_norm
-                titulo_ml = r.get("title")
-                link_ml = r.get("permalink")
-
-    if not precos:
+    if st_ids != 200 or not isinstance(ids_data, dict):
         return {
             "ok": False,
-            "error": "Sem resultados de preço na API do ML.",
-            "ml_status": status_code,
-            "consulta": consulta,
+            "error": "Falha ao listar seus anúncios no Mercado Livre.",
+            "ml_status": st_ids,
         }
 
-    precos_ord = sorted(precos)
-    if len(precos_ord) >= 6:
-        corte = max(1, len(precos_ord) // 5)
-        aparados = precos_ord[corte:-corte] if len(precos_ord) > 2 * corte else precos_ord
-    else:
-        aparados = precos_ord
+    item_ids = ids_data.get("results") if isinstance(ids_data.get("results"), list) else []
+    if not item_ids:
+        return {
+            "ok": False,
+            "error": "Você ainda não possui anúncios publicados na conta conectada.",
+            "user_id": user_id,
+        }
 
-    preco_medio = round(sum(aparados) / len(aparados), 2)
+    palavras_alvo = _tokens_palavras(nome_produto)
+    melhor_item: dict | None = None
+    melhor_score = 0
+
+    for item_id in item_ids[:40]:
+        st_item, item_data = await _ml_get_json(f"https://api.mercadolibre.com/items/{item_id}")
+        if st_item != 200 or not isinstance(item_data, dict):
+            continue
+        titulo = str(item_data.get("title") or "")
+        palavras_anuncio = _tokens_palavras(titulo)
+        intersecao = len(palavras_alvo & palavras_anuncio)
+        if intersecao > melhor_score:
+            melhor_score = intersecao
+            melhor_item = item_data
+
+    if not melhor_item or melhor_score == 0:
+        return {
+            "ok": False,
+            "error": "Nenhum dos seus anúncios combinou com o nome do produto.",
+            "consulta": nome_produto,
+        }
+
+    imagem_url = _normalizar_url_imagem_ml(melhor_item.get("thumbnail"))
+    pics = melhor_item.get("pictures")
+    if isinstance(pics, list) and pics:
+        primeira = pics[0] if isinstance(pics[0], dict) else {}
+        imagem_url = _normalizar_url_imagem_ml(primeira.get("secure_url") or primeira.get("url")) or imagem_url
+
+    preco_anuncio = melhor_item.get("price")
+    try:
+        preco_val = round(float(preco_anuncio), 2) if preco_anuncio is not None else None
+    except (TypeError, ValueError):
+        preco_val = None
+
     cat = _detectar_categoria(nome_produto)
     regra = _regra_por_categoria(cat)
-    comissao = preco_medio * (regra["classico_pct"] / 100.0)
-    frete = regra["frete_padrao_calc"]
-    ganho_estimado = round(preco_medio - comissao - frete - float(preco_compra or 0.0), 2)
+    ganho_estimado = None
+    if preco_val is not None:
+        comissao = preco_val * (regra["classico_pct"] / 100.0)
+        frete = regra["frete_padrao_calc"]
+        ganho_estimado = round(preco_val - comissao - frete - float(preco_compra or 0.0), 2)
 
     return {
         "ok": True,
-        "consulta": consulta,
-        "preco_medio_ml": preco_medio,
-        "ganho_estimado_venda": ganho_estimado,
+        "origem": "anuncio_proprio",
+        "item_id": melhor_item.get("id"),
+        "titulo_ml": melhor_item.get("title"),
+        "link_ml": melhor_item.get("permalink"),
         "imagem_ml": imagem_url,
-        "titulo_ml": titulo_ml,
-        "link_ml": link_ml,
+        "preco_medio_ml": preco_val,
+        "ganho_estimado_venda": ganho_estimado,
         "categoria_detectada": cat,
-        "amostras": len(aparados),
+        "palavras_em_comum": melhor_score,
     }
 
 
@@ -711,8 +734,10 @@ async def _sincronizar_item_ml(local: str, item_id: str) -> dict:
         dados = _carregar_estoque_sync()
         for item in dados[local_limpo]:
             if item.get("id") == item_id:
-                item["preco_medio_ml"] = consulta_ml["preco_medio_ml"]
-                item["ganho_estimado_venda"] = consulta_ml["ganho_estimado_venda"]
+                if consulta_ml.get("preco_medio_ml") is not None:
+                    item["preco_medio_ml"] = consulta_ml["preco_medio_ml"]
+                if consulta_ml.get("ganho_estimado_venda") is not None:
+                    item["ganho_estimado_venda"] = consulta_ml["ganho_estimado_venda"]
                 if consulta_ml.get("imagem_ml"):
                     item["imagem_ml"] = consulta_ml["imagem_ml"]
                 _recalcular_valores_venda(item)
