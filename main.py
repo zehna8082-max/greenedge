@@ -139,7 +139,7 @@ PALAVRAS_CATEGORIA_ML = {
     ],
     "Eletrodomésticos": [
         "aspirador", "fritadeira", "air fryer", "airfryer", "liquidificador",
-        "cafeteira", "batedeira", "sanduicheira", "mixer", "purificador",
+        "cafeteira", "batedeira", "sanduicheira", "torradeira", "mixer", "purificador",
         "chaleira elétrica", "ferro de passar", "passadeira", "extrator",
         "geladeira", "micro-ondas", "microondas", "lava e seca", "lavadora",
     ],
@@ -160,6 +160,21 @@ PALAVRAS_CATEGORIA_ML = {
     "Beleza e Cuidado Pessoal": [
         "barbeador", "aparador", "massageador",
     ],
+}
+
+TIPOS_PRODUTO_CHAVE = {
+    "sanduicheira", "torradeira", "airfryer", "fritadeira", "liquidificador",
+    "cafeteira", "batedeira", "ventilador", "monitor", "notebook", "teclado",
+    "mouse", "headset", "fone", "furadeira", "parafusadeira", "esmerilhadeira",
+    "serra", "aspirador", "panela", "frigideira", "smartwatch", "celular",
+    "smartphone", "tablet", "roteador", "impressora", "microondas", "chaleira",
+    "ferro", "barbeador", "aparador",
+}
+
+STOPWORDS_MATCH = {
+    "de", "da", "do", "das", "dos", "para", "com", "sem", "em", "e",
+    "preto", "preta", "branco", "branca", "cinza", "prata", "azul", "vermelho",
+    "inox", "110v", "220v", "bivolt", "volt", "volts", "original", "novo", "nova",
 }
 
 OFERTAS_EXEMPLO = [
@@ -214,7 +229,7 @@ async def _trocar_code_por_token_ml(code: str, redirect_uri: str | None = None) 
     }
     headers = {"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"}
 
-    async with httpx.AsyncClient(timeout=20.0) as client:
+    async with httpx.AsyncClient(timeout=12.0) as client:
         resp = await client.post("https://api.mercadolibre.com/oauth/token", data=payload, headers=headers)
         data = resp.json()
 
@@ -253,7 +268,7 @@ async def _renovar_token_ml() -> dict:
     }
     headers = {"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"}
 
-    async with httpx.AsyncClient(timeout=20.0) as client:
+    async with httpx.AsyncClient(timeout=12.0) as client:
         resp = await client.post("https://api.mercadolibre.com/oauth/token", data=payload, headers=headers)
         data = resp.json()
 
@@ -302,7 +317,7 @@ async def _ml_get_json(url: str, params: dict | None = None) -> tuple[int, dict]
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
-    async with httpx.AsyncClient(timeout=20.0) as client:
+    async with httpx.AsyncClient(timeout=10.0) as client:
         resp = await client.get(url, headers=headers, params=params)
         if resp.status_code == 401 and token:
             renovado = await _renovar_token_ml()
@@ -331,9 +346,10 @@ def _normalizar_url_imagem_ml(url: str | None) -> str | None:
     return None
 
 
-def _tokens_palavras(texto: str) -> set[str]:
-    limpo = re.sub(r"[^\w\sÀ-ÿ]", " ", (texto or "").lower())
-    return {p for p in limpo.split() if len(p) >= 2}
+def _tokens_uteis(texto: str) -> set[str]:
+    baixo = (texto or "").lower().replace("air fryer", "airfryer").replace("air-fryer", "airfryer")
+    limpo = re.sub(r"[^\w\sÀ-ÿ]", " ", baixo)
+    return {p for p in limpo.split() if len(p) >= 2 and p not in STOPWORDS_MATCH}
 
 
 async def _obter_user_id_ml() -> str | None:
@@ -356,7 +372,7 @@ async def _obter_user_id_ml() -> str | None:
 async def _buscar_dados_ml_produto(nome_produto: str, preco_compra: float = 0.0) -> dict:
     user_id = await _obter_user_id_ml()
     if not user_id:
-        return {"ok": False, "error": "Conta do Mercado Livre não conectada."}
+        return {"ok": False, "error": "Conta do Mercado Livre não conectada (401). Reautorize o ML."}
 
     st_ids, ids_data = await _ml_get_json(
         f"https://api.mercadolibre.com/users/{user_id}/items/search",
@@ -373,20 +389,28 @@ async def _buscar_dados_ml_produto(nome_produto: str, preco_compra: float = 0.0)
     if not item_ids:
         return {
             "ok": False,
-            "error": "Você ainda não possui anúncios publicados na conta conectada.",
+            "error": "Você ainda não possui anúncios na conta conectada.",
             "user_id": user_id,
         }
 
-    palavras_alvo = _tokens_palavras(nome_produto)
+    palavras_alvo = _tokens_uteis(nome_produto)
+    tipos_alvo = palavras_alvo & TIPOS_PRODUTO_CHAVE
+
     melhor_item: dict | None = None
     melhor_score = 0
 
-    for item_id in item_ids[:40]:
+    for item_id in item_ids[:25]:
         st_item, item_data = await _ml_get_json(f"https://api.mercadolibre.com/items/{item_id}")
         if st_item != 200 or not isinstance(item_data, dict):
             continue
         titulo = str(item_data.get("title") or "")
-        palavras_anuncio = _tokens_palavras(titulo)
+        palavras_anuncio = _tokens_uteis(titulo)
+
+        if tipos_alvo:
+            tipos_anuncio = palavras_anuncio & TIPOS_PRODUTO_CHAVE
+            if not (tipos_alvo & tipos_anuncio):
+                continue
+
         intersecao = len(palavras_alvo & palavras_anuncio)
         if intersecao > melhor_score:
             melhor_score = intersecao
@@ -395,7 +419,7 @@ async def _buscar_dados_ml_produto(nome_produto: str, preco_compra: float = 0.0)
     if not melhor_item or melhor_score == 0:
         return {
             "ok": False,
-            "error": "Nenhum dos seus anúncios combinou com o nome do produto.",
+            "error": "Nenhum anúncio seu combinou com o tipo/nome do produto.",
             "consulta": nome_produto,
         }
 
@@ -752,6 +776,10 @@ async def _sincronizar_local_ml(local: str, apenas_sem_dados: bool = True) -> di
     if local_limpo not in ("canoas", "mgo"):
         return {"ok": False, "error": "Local inválido."}
 
+    token = await _obter_access_token_ml()
+    if not token:
+        return {"ok": False, "error": "Conta ML desconectada (401). Reautorize primeiro."}
+
     async with ESTOQUE_LOCK:
         dados = _carregar_estoque_sync()
         candidatos = []
@@ -763,9 +791,10 @@ async def _sincronizar_local_ml(local: str, apenas_sem_dados: bool = True) -> di
             if not apenas_sem_dados or sem_media or sem_img:
                 candidatos.append(item.get("id"))
 
+    lote = candidatos[:8]
     atualizados = 0
     falhas = 0
-    for item_id in candidatos[:20]:
+    for item_id in lote:
         res = await _sincronizar_item_ml(local_limpo, item_id)
         if res.get("ok"):
             atualizados += 1
@@ -774,7 +803,7 @@ async def _sincronizar_local_ml(local: str, apenas_sem_dados: bool = True) -> di
 
     return {
         "ok": True,
-        "processados": len(candidatos[:20]),
+        "processados": len(lote),
         "atualizados": atualizados,
         "falhas": falhas,
     }
@@ -1260,6 +1289,12 @@ async def estoque_mini_app():
         }
         h1 { font-size: 20px; }
         .sub { font-size: 12px; color: #8da397; margin-top: 2px; }
+        .status-msg {
+          font-size: 12px;
+          color: #93c5fd;
+          margin-bottom: 10px;
+          min-height: 16px;
+        }
         .btn-sync-all {
           padding: 8px 11px;
           border-radius: 8px;
@@ -1292,9 +1327,7 @@ async def estoque_mini_app():
           color: #06120c;
           border-color: #10b981;
         }
-        .search-row {
-          margin-bottom: 10px;
-        }
+        .search-row { margin-bottom: 10px; }
         .div-bar {
           display: flex;
           flex-wrap: wrap;
@@ -1316,9 +1349,7 @@ async def estoque_mini_app():
           color: #34d399;
           border-color: #34d399;
         }
-        .sort-row {
-          margin-bottom: 12px;
-        }
+        .sort-row { margin-bottom: 12px; }
         .card {
           background: #121c17;
           border: 1px solid rgba(255, 255, 255, 0.08);
@@ -1378,33 +1409,15 @@ async def estoque_mini_app():
           margin-bottom: 8px;
         }
         .item-thumb {
-          width: 64px;
-          height: 64px;
+          width: 56px;
+          height: 56px;
           border-radius: 8px;
           object-fit: cover;
           background: #0b110e;
           border: 1px solid rgba(255, 255, 255, 0.12);
           flex-shrink: 0;
         }
-        .item-thumb-placeholder {
-          width: 64px;
-          height: 64px;
-          border-radius: 8px;
-          background: #0b110e;
-          border: 1px dashed rgba(255, 255, 255, 0.16);
-          color: #72877c;
-          font-size: 10px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          text-align: center;
-          padding: 4px;
-          flex-shrink: 0;
-        }
-        .item-body {
-          flex: 1;
-          min-width: 0;
-        }
+        .item-body { flex: 1; min-width: 0; }
         .item-top {
           display: flex;
           justify-content: space-between;
@@ -1435,7 +1448,7 @@ async def estoque_mini_app():
           border: 1px solid rgba(59, 130, 246, 0.28);
           padding: 2px 8px;
           border-radius: 999px;
-          margin-bottom: 6px;
+          margin-bottom: 4px;
         }
         .linha {
           font-size: 13px;
@@ -1450,20 +1463,7 @@ async def estoque_mini_app():
           gap: 6px;
           margin-top: 8px;
         }
-        .venda-box input {
-          padding: 7px 8px;
-          font-size: 12px;
-        }
-        .edit-box {
-          display: grid;
-          grid-template-columns: 1fr 1fr 1fr auto;
-          gap: 6px;
-          margin-top: 8px;
-        }
-        .edit-box input {
-          padding: 7px 8px;
-          font-size: 12px;
-        }
+        .venda-box input { padding: 7px 8px; font-size: 12px; }
         .acoes {
           display: flex;
           gap: 8px;
@@ -1501,6 +1501,7 @@ async def estoque_mini_app():
         </div>
         <button class="btn-sync-all" id="btn-sync-all" onclick="sincronizarLocal()">Atualizar todos (ML)</button>
       </div>
+      <div class="status-msg" id="status-msg"></div>
 
       <div class="tabs">
         <button class="tab active" id="tab-canoas" onclick="selecionarGuia('canoas')">Canoas</button>
@@ -1564,6 +1565,10 @@ async def estoque_mini_app():
           return "R$ " + n.toFixed(2).replace(".", ",");
         }
 
+        function setStatus(msg) {
+          document.getElementById("status-msg").textContent = msg || "";
+        }
+
         function obterDivisao(item) {
           const nome = String(item.nome || "").toLowerCase();
           const d = String(item.divisao || item.bloco_planilha || "sem categoria").trim().toLowerCase();
@@ -1575,10 +1580,8 @@ async def estoque_mini_app():
         }
 
         function renderThumb(item) {
-          if (item.imagem_ml) {
-            return `<img class="item-thumb" src="${item.imagem_ml}" alt="Produto" loading="lazy" onerror="this.outerHTML='<div class=\\'item-thumb-placeholder\\'>Sem foto</div>'" />`;
-          }
-          return `<div class="item-thumb-placeholder">Sem foto ML</div>`;
+          if (!item.imagem_ml) return "";
+          return `<img class="item-thumb" src="${item.imagem_ml}" alt="Produto" loading="lazy" onerror="this.remove()" />`;
         }
 
         function selecionarGuia(guia) {
@@ -1774,12 +1777,6 @@ async def estoque_mini_app():
                 <div class="linha">Preço de compra: <strong>${fmtBRL(item.preco_compra)}</strong></div>
                 <div class="linha">Preço médio no ML: <strong>${mediaMl !== null ? fmtBRL(mediaMl) : "—"}</strong></div>
                 <div class="linha">Quanto ganharia vendendo: <span class="${ganhoClasse}">${ganhoEst !== null ? fmtBRL(ganhoEst) : "—"}</span></div>
-                <div class="edit-box">
-                  <input id="compra-${item.id}" type="number" step="0.01" placeholder="Compra" value="${Number(item.preco_compra || 0)}" />
-                  <input id="qtd-exata-${item.id}" type="number" step="1" min="0" placeholder="Qtd" value="${qtdNum}" />
-                  <input id="ml-${item.id}" type="number" step="0.01" placeholder="Média ML" value="${mediaMl !== null ? mediaMl : ""}" />
-                  <button class="btn-sm" onclick="salvarItemRapido('${guiaAtual}', '${item.id}')">Salvar</button>
-                </div>
                 <div class="acoes">
                   <button class="btn-sm btn-ml" id="btn-ml-${item.id}" onclick="buscarMlItem('${guiaAtual}', '${item.id}')">Buscar ML</button>
                   <button class="btn-sm" onclick="baixarUm('${guiaAtual}', '${item.id}')">-1 (venda)</button>
@@ -1796,13 +1793,22 @@ async def estoque_mini_app():
             btn.textContent = "Buscando...";
             btn.disabled = true;
           }
+          setStatus("");
           try {
-            await fetch("/api/estoque/sincronizar-ml", {
+            const resp = await fetch("/api/estoque/sincronizar-ml", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ local: loc, item_id: itemId })
             });
+            const data = await resp.json();
+            if (!resp.ok || !data.ok) {
+              setStatus(data.error || "Não foi possível sincronizar com o ML.");
+            } else {
+              setStatus(`ML atualizado: ${data.ml?.titulo_ml || "ok"}`);
+            }
             await carregar();
+          } catch (e) {
+            setStatus("Erro de rede ao consultar o ML.");
           } finally {
             if (btn) {
               btn.textContent = "Buscar ML";
@@ -1818,13 +1824,22 @@ async def estoque_mini_app():
             btn.textContent = "Atualizando...";
             btn.disabled = true;
           }
+          setStatus("Consultando seus anúncios no Mercado Livre...");
           try {
-            await fetch("/api/estoque/sincronizar-ml-local", {
+            const resp = await fetch("/api/estoque/sincronizar-ml-local", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ local: guiaAtual, apenas_sem_dados: true })
             });
+            const data = await resp.json();
+            if (!resp.ok || !data.ok) {
+              setStatus(data.error || "Falha ao atualizar todos.");
+            } else {
+              setStatus(`Atualizados: ${data.atualizados} · Falhas/sem match: ${data.falhas}`);
+            }
             await carregar();
+          } catch (e) {
+            setStatus("Erro de rede ao atualizar todos.");
           } finally {
             if (btn) {
               btn.textContent = "Atualizar todos (ML)";
@@ -1898,29 +1913,6 @@ async def estoque_mini_app():
               item_id: itemId,
               preco_venda: (preco_venda !== null && isNaN(preco_venda)) ? null : preco_venda,
               taxa: isNaN(taxa) ? 0.0 : taxa
-            })
-          });
-          await carregar();
-        }
-
-        async function salvarItemRapido(loc, itemId) {
-          const cRaw = document.getElementById(`compra-${itemId}`).value.trim().replace(",", ".");
-          const qRaw = document.getElementById(`qtd-exata-${itemId}`).value.trim();
-          const mlRaw = document.getElementById(`ml-${itemId}`).value.trim().replace(",", ".");
-
-          const preco_compra = parseFloat(cRaw);
-          const quantidade = parseInt(qRaw, 10);
-          const preco_medio_ml = mlRaw === "" ? null : parseFloat(mlRaw);
-
-          await fetch("/api/estoque/atualizar-item", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              local: loc,
-              item_id: itemId,
-              preco_compra: isNaN(preco_compra) ? null : preco_compra,
-              quantidade: isNaN(quantidade) ? null : quantidade,
-              preco_medio_ml: (preco_medio_ml !== null && isNaN(preco_medio_ml)) ? null : preco_medio_ml
             })
           });
           await carregar();
