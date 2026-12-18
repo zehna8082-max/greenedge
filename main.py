@@ -4,6 +4,7 @@ import json
 import os
 import re
 import time
+import urllib.parse
 from contextlib import asynccontextmanager
 from pathlib import Path
 import httpx
@@ -335,11 +336,13 @@ async def _ml_get_json(url: str, params: dict | None = None) -> tuple[int, dict]
         return resp.status_code, body
 
 
-def _normalizar_url_imagem_ml(url: str | None) -> str | None:
+def _normalizar_url_imagem(url: str | None) -> str | None:
     if not url or not isinstance(url, str):
         return None
-    limpa = url.strip()
-    if limpa.startswith("http://"):
+    limpa = url.strip().replace("&", "&")
+    if limpa.startswith("//"):
+        limpa = "https:" + limpa
+    elif limpa.startswith("http://"):
         limpa = "https://" + limpa[7:]
     if limpa.startswith("https://"):
         return limpa
@@ -369,71 +372,105 @@ async def _obter_user_id_ml() -> str | None:
     return None
 
 
+async def _buscar_imagem_web_produto(nome_produto: str) -> str | None:
+    query = urllib.parse.quote_plus(f"{nome_produto} produto")
+    url = f"https://html.duckduckgo.com/html/?q={query}"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept-Language": "pt-BR,pt;q=0.9",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+            resp = await client.get(url, headers=headers)
+            if resp.status_code != 200:
+                return None
+            html = resp.text
+            for m in re.finditer(r"uddg=([^&\"']+)", html):
+                alvo = urllib.parse.unquote(m.group(1))
+                if not alvo.startswith("https://"):
+                    continue
+                if any(d in alvo for d in ("duckduckgo.com", "youtube.com", "google.com", "facebook.com", "instagram.com")):
+                    continue
+                try:
+                    sub = await client.get(alvo, headers=headers, timeout=6.0)
+                    if sub.status_code == 200 and sub.text:
+                        og = re.search(
+                            r'<meta[^>]+(?:property=["\']og:image["\']|name=["\']twitter:image["\'])[^>]+content=["\']([^"\']+)["\']',
+                            sub.text,
+                            flags=re.IGNORECASE,
+                        )
+                        if og:
+                            img_url = _normalizar_url_imagem(og.group(1))
+                            if img_url:
+                                return img_url
+                except Exception:
+                    continue
+    except Exception:
+        return None
+    return None
+
+
 async def _buscar_dados_ml_produto(nome_produto: str, preco_compra: float = 0.0) -> dict:
-    user_id = await _obter_user_id_ml()
-    if not user_id:
-        return {"ok": False, "error": "Conta do Mercado Livre não conectada (401). Reautorize o ML."}
-
-    st_ids, ids_data = await _ml_get_json(
-        f"https://api.mercadolibre.com/users/{user_id}/items/search",
-        params={"limit": 50},
-    )
-    if st_ids != 200 or not isinstance(ids_data, dict):
-        return {
-            "ok": False,
-            "error": "Falha ao listar seus anúncios no Mercado Livre.",
-            "ml_status": st_ids,
-        }
-
-    item_ids = ids_data.get("results") if isinstance(ids_data.get("results"), list) else []
-    if not item_ids:
-        return {
-            "ok": False,
-            "error": "Você ainda não possui anúncios na conta conectada.",
-            "user_id": user_id,
-        }
-
-    palavras_alvo = _tokens_uteis(nome_produto)
-    tipos_alvo = palavras_alvo & TIPOS_PRODUTO_CHAVE
-
     melhor_item: dict | None = None
     melhor_score = 0
 
-    for item_id in item_ids[:25]:
-        st_item, item_data = await _ml_get_json(f"https://api.mercadolibre.com/items/{item_id}")
-        if st_item != 200 or not isinstance(item_data, dict):
-            continue
-        titulo = str(item_data.get("title") or "")
-        palavras_anuncio = _tokens_uteis(titulo)
+    user_id = await _obter_user_id_ml()
+    if user_id:
+        st_ids, ids_data = await _ml_get_json(
+            f"https://api.mercadolibre.com/users/{user_id}/items/search",
+            params={"limit": 40},
+        )
+        item_ids = ids_data.get("results") if (st_ids == 200 and isinstance(ids_data, dict) and isinstance(ids_data.get("results"), list)) else []
+        palavras_alvo = _tokens_uteis(nome_produto)
+        tipos_alvo = palavras_alvo & TIPOS_PRODUTO_CHAVE
 
-        if tipos_alvo:
-            tipos_anuncio = palavras_anuncio & TIPOS_PRODUTO_CHAVE
-            if not (tipos_alvo & tipos_anuncio):
+        for item_id in item_ids[:20]:
+            st_item, item_data = await _ml_get_json(f"https://api.mercadolibre.com/items/{item_id}")
+            if st_item != 200 or not isinstance(item_data, dict):
                 continue
+            titulo = str(item_data.get("title") or "")
+            palavras_anuncio = _tokens_uteis(titulo)
 
-        intersecao = len(palavras_alvo & palavras_anuncio)
-        if intersecao > melhor_score:
-            melhor_score = intersecao
-            melhor_item = item_data
+            if tipos_alvo:
+                tipos_anuncio = palavras_anuncio & TIPOS_PRODUTO_CHAVE
+                if not (tipos_alvo & tipos_anuncio):
+                    continue
 
-    if not melhor_item or melhor_score == 0:
+            intersecao = len(palavras_alvo & palavras_anuncio)
+            if intersecao > melhor_score:
+                melhor_score = intersecao
+                melhor_item = item_data
+
+    imagem_url: str | None = None
+    preco_val: float | None = None
+    titulo_ml: str | None = None
+    item_id_ml: str | None = None
+    origem = "web"
+
+    if melhor_item and melhor_score > 0:
+        origem = "anuncio_proprio"
+        item_id_ml = melhor_item.get("id")
+        titulo_ml = melhor_item.get("title")
+        imagem_url = _normalizar_url_imagem(melhor_item.get("thumbnail"))
+        pics = melhor_item.get("pictures")
+        if isinstance(pics, list) and pics:
+            primeira = pics[0] if isinstance(pics[0], dict) else {}
+            imagem_url = _normalizar_url_imagem(primeira.get("secure_url") or primeira.get("url")) or imagem_url
+        preco_anuncio = melhor_item.get("price")
+        try:
+            preco_val = round(float(preco_anuncio), 2) if preco_anuncio is not None else None
+        except (TypeError, ValueError):
+            preco_val = None
+
+    if not imagem_url:
+        imagem_url = await _buscar_imagem_web_produto(nome_produto)
+
+    if not imagem_url and preco_val is None:
         return {
             "ok": False,
-            "error": "Nenhum anúncio seu combinou com o tipo/nome do produto.",
+            "error": "Não foi possível encontrar foto nem preço compatível.",
             "consulta": nome_produto,
         }
-
-    imagem_url = _normalizar_url_imagem_ml(melhor_item.get("thumbnail"))
-    pics = melhor_item.get("pictures")
-    if isinstance(pics, list) and pics:
-        primeira = pics[0] if isinstance(pics[0], dict) else {}
-        imagem_url = _normalizar_url_imagem_ml(primeira.get("secure_url") or primeira.get("url")) or imagem_url
-
-    preco_anuncio = melhor_item.get("price")
-    try:
-        preco_val = round(float(preco_anuncio), 2) if preco_anuncio is not None else None
-    except (TypeError, ValueError):
-        preco_val = None
 
     cat = _detectar_categoria(nome_produto)
     regra = _regra_por_categoria(cat)
@@ -445,15 +482,13 @@ async def _buscar_dados_ml_produto(nome_produto: str, preco_compra: float = 0.0)
 
     return {
         "ok": True,
-        "origem": "anuncio_proprio",
-        "item_id": melhor_item.get("id"),
-        "titulo_ml": melhor_item.get("title"),
-        "link_ml": melhor_item.get("permalink"),
+        "origem": origem,
+        "item_id": item_id_ml,
+        "titulo_ml": titulo_ml or nome_produto,
         "imagem_ml": imagem_url,
         "preco_medio_ml": preco_val,
         "ganho_estimado_venda": ganho_estimado,
         "categoria_detectada": cat,
-        "palavras_em_comum": melhor_score,
     }
 
 
@@ -490,7 +525,7 @@ def _recalcular_valores_venda(item: dict) -> dict:
         item["preco_final"] = round(venda - taxa, 2)
         item["lucro"] = round(venda - taxa - compra, 2)
 
-    item["imagem_ml"] = _normalizar_url_imagem_ml(item.get("imagem_ml"))
+    item["imagem_ml"] = _normalizar_url_imagem(item.get("imagem_ml"))
 
     media_ml_raw = item.get("preco_medio_ml")
     if media_ml_raw is not None and media_ml_raw != "":
@@ -726,7 +761,7 @@ async def _atualizar_item_estoque(dados_req: AtualizarItemEstoqueRequest) -> dic
                 if dados_req.ganho_estimado_venda is not None:
                     item["ganho_estimado_venda"] = round(float(dados_req.ganho_estimado_venda), 2)
                 if dados_req.imagem_ml is not None:
-                    item["imagem_ml"] = _normalizar_url_imagem_ml(dados_req.imagem_ml)
+                    item["imagem_ml"] = _normalizar_url_imagem(dados_req.imagem_ml)
                 _recalcular_valores_venda(item)
                 _salvar_estoque_sync(dados)
                 return {"ok": True, "item": item}
@@ -776,10 +811,6 @@ async def _sincronizar_local_ml(local: str, apenas_sem_dados: bool = True) -> di
     if local_limpo not in ("canoas", "mgo"):
         return {"ok": False, "error": "Local inválido."}
 
-    token = await _obter_access_token_ml()
-    if not token:
-        return {"ok": False, "error": "Conta ML desconectada (401). Reautorize primeiro."}
-
     async with ESTOQUE_LOCK:
         dados = _carregar_estoque_sync()
         candidatos = []
@@ -791,7 +822,7 @@ async def _sincronizar_local_ml(local: str, apenas_sem_dados: bool = True) -> di
             if not apenas_sem_dados or sem_media or sem_img:
                 candidatos.append(item.get("id"))
 
-    lote = candidatos[:8]
+    lote = candidatos[:5]
     atualizados = 0
     falhas = 0
     for item_id in lote:
@@ -1802,13 +1833,14 @@ async def estoque_mini_app():
             });
             const data = await resp.json();
             if (!resp.ok || !data.ok) {
-              setStatus(data.error || "Não foi possível sincronizar com o ML.");
+              setStatus(data.error || "Não foi possível atualizar.");
             } else {
-              setStatus(`ML atualizado: ${data.ml?.titulo_ml || "ok"}`);
+              const origemTxt = data.ml?.origem === "anuncio_proprio" ? "Anúncio ML" : "Web";
+              setStatus(`Atualizado (${origemTxt})`);
             }
             await carregar();
           } catch (e) {
-            setStatus("Erro de rede ao consultar o ML.");
+            setStatus("Erro de rede ao consultar.");
           } finally {
             if (btn) {
               btn.textContent = "Buscar ML";
@@ -1824,7 +1856,7 @@ async def estoque_mini_app():
             btn.textContent = "Atualizando...";
             btn.disabled = true;
           }
-          setStatus("Consultando seus anúncios no Mercado Livre...");
+          setStatus("Atualizando itens...");
           try {
             const resp = await fetch("/api/estoque/sincronizar-ml-local", {
               method: "POST",
@@ -1835,7 +1867,7 @@ async def estoque_mini_app():
             if (!resp.ok || !data.ok) {
               setStatus(data.error || "Falha ao atualizar todos.");
             } else {
-              setStatus(`Atualizados: ${data.atualizados} · Falhas/sem match: ${data.falhas}`);
+              setStatus(`Atualizados: ${data.atualizados} · Sem match: ${data.falhas}`);
             }
             await carregar();
           } catch (e) {
