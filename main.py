@@ -470,11 +470,33 @@ def _tokens_lista(texto: str) -> list[str]:
     return tokens
 
 
+CODIGOS_GENERICOS = {
+    "am4", "am5", "am3", "lga1700", "lga1200", "lga1151", "ddr3", "ddr4", "ddr5", "usb2", "usb3",
+    "wifi5", "wifi6", "wifi7", "h264", "h265", "hdmi2", "type-c", "typec", "rgb", "argb", "m2", "nvme",
+    "ps4", "ps5", "2in1", "3in1", "4in1", "5g", "4g", "3d", "5v", "12v", "24v",
+}
+_RE_UNIDADE = re.compile(r"^\d+(?:[.,]\d+)?(?:cm|mm|w|l|ml|gb|tb|mb|hz|mah|ghz|mhz|pol|v|a|kg|g|m)$")
+
+
 def _extrair_codigos_modelo(texto: str) -> set[str]:
+    """Códigos que identificam o modelo (MC510, 5800x3d, 90mb14a0-c1bay0). Ignora specs genéricas
+    (am4, ddr4...) e medidas (16gb, 30cm), que aparecem em produtos totalmente diferentes."""
     baixo = _remover_acentos((texto or "").lower())
-    codigos = set(re.findall(r"\b[a-z]{2,}\d{1,4}[-a-z0-9]*\b", baixo))
-    codigos |= set(re.findall(r"\b\d{2,3}(?:cm|mm|w|l|ml|gb|tb)\b", baixo))
-    return {c for c in codigos if c not in STOPWORDS_MATCH and c not in MARCAS_COMUNS}
+    codigos: set[str] = set()
+    for tok in re.findall(r"[a-z0-9][a-z0-9\-]*[a-z0-9]", baixo):
+        if not (re.search(r"[a-z]", tok) and re.search(r"\d", tok)):
+            continue
+        if len(tok) < 3 or tok in CODIGOS_GENERICOS or tok in STOPWORDS_MATCH or tok in MARCAS_COMUNS:
+            continue
+        if _RE_UNIDADE.match(tok):
+            continue
+        codigos.add(tok)
+    return codigos
+
+
+def _extrair_medidas(texto: str) -> set[str]:
+    baixo = _remover_acentos((texto or "").lower())
+    return set(re.findall(r"\b\d{2,3}(?:cm|mm|w|l|ml|gb|tb)\b", baixo))
 
 
 def _variacoes_consulta(nome_produto: str) -> list[list[str]]:
@@ -720,6 +742,11 @@ def _pontuar_titulo_ml(nome_produto: str, titulo: str) -> tuple[float, int]:
     cod_anuncio = _extrair_codigos_modelo(titulo)
     cod_match = len(cod_alvo & cod_anuncio)
 
+    med_alvo = _extrair_medidas(nome_produto)
+    med_anuncio = _extrair_medidas(titulo)
+    if med_alvo and med_anuncio and not (med_alvo & med_anuncio):
+        return (0.0, inter)
+
     if cod_alvo:
         # O produto tem código de modelo (ex: MC510, A12): o anúncio TEM que ter o mesmo código.
         if cod_match == 0:
@@ -738,6 +765,57 @@ def _pontuar_titulo_ml(nome_produto: str, titulo: str) -> tuple[float, int]:
     score += cobertura * 3.0
 
     return (round(score, 4), inter)
+
+
+MERCADO_PUBLICO_STATUS: dict = {"ultimo_status": None}
+
+
+async def _buscar_mercado_publico_ml(nome_produto: str) -> dict | None:
+    """Procura o produto no marketplace inteiro do ML (não só nos seus anúncios).
+    Só aceita resultados que passam no match estrito; preço = mediana dos que batem."""
+    tokens = [t for t in _tokens_lista(nome_produto) if t not in GENERICAS_MATCH][:7]
+    if not tokens:
+        tokens = _tokens_lista(nome_produto)[:7]
+    if not tokens:
+        return None
+    try:
+        st, data = await _ml_get_json(
+            "https://api.mercadolibre.com/sites/MLB/search",
+            params={"q": " ".join(tokens), "limit": 30},
+        )
+    except Exception as exc:
+        MERCADO_PUBLICO_STATUS["ultimo_status"] = f"erro: {exc}"
+        return None
+    MERCADO_PUBLICO_STATUS["ultimo_status"] = st
+    if st != 200 or not isinstance(data, dict):
+        return None
+    bons: list[tuple[float, dict]] = []
+    for r in data.get("results") or []:
+        if not isinstance(r, dict):
+            continue
+        sc, _ = _pontuar_titulo_ml(nome_produto, str(r.get("title") or ""))
+        if sc > 0 and r.get("price") is not None:
+            bons.append((sc, r))
+    if not bons:
+        return None
+    bons.sort(key=lambda x: x[0], reverse=True)
+    melhor = bons[0][1]
+    precos = sorted(float(r["price"]) for _, r in bons if r.get("price"))
+    if not precos:
+        return None
+    n = len(precos)
+    mediana = precos[n // 2] if n % 2 else (precos[n // 2 - 1] + precos[n // 2]) / 2
+    thumb = melhor.get("thumbnail") or ""
+    if thumb.startswith("http://"):
+        thumb = "https://" + thumb[len("http://"):]
+    thumb = re.sub(r"-[IVOEF]\.(jpg|webp)$", r"-O.\1", thumb)
+    return {
+        "item_id": melhor.get("id"),
+        "titulo": melhor.get("title"),
+        "imagem": thumb or None,
+        "preco": round(mediana, 2),
+        "amostras": n,
+    }
 
 
 async def _buscar_dados_ml_produto(
@@ -816,6 +894,28 @@ async def _buscar_dados_ml_produto(
             "item_id": melhor_item.get("id"),
             "titulo_ml": melhor_item.get("title") or nome_produto,
             "imagem_ml": imagem_url,
+            "preco_medio_ml": preco_val,
+            "ganho_estimado_venda": ganho_estimado,
+            "categoria_detectada": cat,
+        }
+
+    pub = None
+    if os.getenv("ML_BUSCA_PUBLICA", "false").lower() == "true":
+        pub = await _buscar_mercado_publico_ml(nome_produto)
+    if pub:
+        preco_val = pub["preco"]
+        ganho_estimado = round(
+            preco_val - (preco_val * (regra["classico_pct"] / 100.0)) - regra["frete_padrao_calc"] - float(preco_compra or 0.0),
+            2,
+        )
+        return {
+            "ok": True,
+            "origem": "mercado_publico",
+            "vinculo_descartado": vinculo_descartado,
+            "amostras": pub["amostras"],
+            "item_id": pub["item_id"],
+            "titulo_ml": pub["titulo"] or nome_produto,
+            "imagem_ml": pub["imagem"],
             "preco_medio_ml": preco_val,
             "ganho_estimado_venda": ganho_estimado,
             "categoria_detectada": cat,
@@ -1165,6 +1265,9 @@ async def _sincronizar_item_ml(local: str, item_id: str, forcar_catalogo: bool =
         dados = _carregar_estoque_sync()
         for item in dados[local_limpo]:
             if item.get("id") == item_id:
+                item["ml_ultima_tentativa"] = int(time.time())
+                if consulta_ml.get("origem") in ("vinculo_mlb", "catalogo_ativo", "mercado_publico"):
+                    item["ml_validado_v2"] = True
                 if consulta_ml.get("vinculo_descartado"):
                     # vínculo automático errado: limpa tudo que veio dele
                     item["ml_item_id"] = None
@@ -1175,7 +1278,7 @@ async def _sincronizar_item_ml(local: str, item_id: str, forcar_catalogo: bool =
                     item["ml_item_id"] = consulta_ml["item_id"]
                 if consulta_ml.get("origem") == "web" and consulta_ml.get("vinculo_descartado"):
                     item["imagem_ml"] = consulta_ml.get("imagem_ml")
-                if consulta_ml.get("origem") in ("vinculo_mlb", "catalogo_ativo"):
+                if consulta_ml.get("origem") in ("vinculo_mlb", "catalogo_ativo", "mercado_publico"):
                     item["preco_medio_ml"] = consulta_ml.get("preco_medio_ml")
                     item["ganho_estimado_venda"] = consulta_ml.get("ganho_estimado_venda")
                     if consulta_ml.get("imagem_ml"):
@@ -1194,6 +1297,7 @@ async def _sincronizar_local_ml(
     local: str,
     apenas_novos_ou_sem_dados: bool = True,
     forcar_catalogo: bool = True,
+    intervalo_minimo_s: int = 0,
 ) -> dict:
     local_limpo = (local or "").strip().lower()
     if local_limpo not in ("canoas", "mgo"):
@@ -1206,18 +1310,31 @@ async def _sincronizar_local_ml(
         dados = _carregar_estoque_sync()
         candidatos = []
         ignorados = 0
+        agora_ts = int(time.time())
         for item in dados[local_limpo]:
-            if int(item.get("quantidade") or 0) <= 0:
+            # vínculo automático antigo ainda não conferido com o match estrito (vale p/ vendidos também)
+            revalidar = bool(
+                item.get("ml_item_id")
+                and not item.get("ml_vinculo_manual")
+                and not item.get("ml_validado_v2")
+            )
+            if int(item.get("quantidade") or 0) <= 0 and not revalidar:
                 continue
             ja_tem_dados = bool(
                 item.get("ml_item_id")
                 or item.get("imagem_ml")
                 or item.get("preco_medio_ml") is not None
             )
-            if apenas_novos_ou_sem_dados and ja_tem_dados:
+            if apenas_novos_ou_sem_dados and ja_tem_dados and not revalidar:
                 ignorados += 1
                 continue
-            candidatos.append(item.get("id"))
+            ult = int(item.get("ml_ultima_tentativa") or 0)
+            if intervalo_minimo_s and not revalidar and (agora_ts - ult) < intervalo_minimo_s:
+                ignorados += 1
+                continue
+            candidatos.append((0 if revalidar else 1, ult, item.get("id")))
+        candidatos.sort()
+        candidatos = [c[2] for c in candidatos]
 
     lote = candidatos[:15]
     atualizados = 0
@@ -1226,7 +1343,7 @@ async def _sincronizar_local_ml(
         res = await _sincronizar_item_ml(local_limpo, item_id, forcar_catalogo=False)
         if res.get("ok"):
             origem = (res.get("ml") or {}).get("origem")
-            if origem in ("vinculo_mlb", "catalogo_ativo", "web"):
+            if origem in ("vinculo_mlb", "catalogo_ativo", "mercado_publico", "web"):
                 atualizados += 1
             else:
                 sem_match += 1
@@ -1575,6 +1692,28 @@ async def _keepalive_loop():
                 pass
 
 
+async def _auto_sync_ml_loop():
+    """Puxa seus anúncios do ML periodicamente e vincula itens novos do estoque automaticamente."""
+    intervalo_min = max(5, int(os.getenv("ML_AUTO_SYNC_MIN", "20") or 20))
+    await asyncio.sleep(45)
+    while True:
+        try:
+            for loc in ("canoas", "mgo"):
+                res = await _sincronizar_local_ml(
+                    loc,
+                    apenas_novos_ou_sem_dados=True,
+                    forcar_catalogo=True,
+                    intervalo_minimo_s=6 * 3600,
+                )
+                if res.get("processados"):
+                    print(f"[ML-AUTO] {loc}: {res}", flush=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(f"[ML-AUTO] erro: {exc}", flush=True)
+        await asyncio.sleep(intervalo_min * 60)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global INICIALIZADO_EM
@@ -1601,6 +1740,8 @@ async def lifespan(app: FastAPI):
         tasks.append(asyncio.create_task(_keepalive_loop()))
     if TG_SESSION_STRING and TG_CANAL_ALVO:
         tasks.append(asyncio.create_task(_userbot_loop()))
+    if os.getenv("ML_AUTO_SYNC", "true").lower() == "true":
+        tasks.append(asyncio.create_task(_auto_sync_ml_loop()))
     try:
         yield
     finally:
@@ -2523,6 +2664,7 @@ async def get_ml_buscar_produto(q: str, custo: float = 0.0, ml_item_id: str | No
     res = await _buscar_dados_ml_produto(q, preco_compra=custo, ml_item_id=ml_item_id, forcar_catalogo=forcar)
     if not res.get("ok"):
         return JSONResponse(status_code=400, content=res)
+    res["mercado_publico_status"] = MERCADO_PUBLICO_STATUS.get("ultimo_status")
     return res
 
 
