@@ -5,6 +5,7 @@ import os
 import re
 import time
 import unicodedata
+from datetime import datetime, timedelta, timezone
 import urllib.parse
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -227,11 +228,15 @@ def _teclado_fixo_estoque() -> dict:
 
 def _salvar_ml_tokens_sync(dados: dict):
     ML_TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
-    ML_TOKEN_FILE.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp = ML_TOKEN_FILE.with_suffix(ML_TOKEN_FILE.suffix + ".tmp")
+    tmp.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, ML_TOKEN_FILE)
 
 
 async def _persistir_ml_tokens_render_env(registro: dict):
     global _ULTIMO_SYNC_RENDER_ENV
+    if os.getenv("ML_TOKEN_ENV_SYNC", "false").lower() != "true":
+        return
     if not RENDER_API_KEY or not RENDER_SERVICE_ID:
         return
     agora = time.time()
@@ -838,6 +843,9 @@ async def _buscar_dados_ml_produto(
             if sc <= 0:
                 item_data = None
                 vinculo_descartado = True
+        if item_data is None and not validar_vinculo:
+            # vínculo manual: NUNCA troca por outro anúncio; só avisa que não conseguiu ler agora
+            return {"ok": False, "error": f"Não consegui ler o anúncio {mlb_limpo} agora (ML/autenticação). O vínculo foi mantido."}
         if isinstance(item_data, dict):
             imagem_url = _extrair_foto_item_ml(item_data)
             preco_anuncio = item_data.get("price")
@@ -1017,7 +1025,7 @@ class AnaliseTextoOfertaRequest(BaseModel):
 
 class CriarItemEstoqueRequest(BaseModel):
     local: str
-    nome: str
+    nome: str = ""
     quantidade: int = 1
     preco_compra: float
     divisao: str = "sem categoria"
@@ -1071,7 +1079,9 @@ class SincronizarMlLocalRequest(BaseModel):
 
 def _salvar_estoque_sync(dados: dict):
     ESTOQUE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    ESTOQUE_FILE.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp = ESTOQUE_FILE.with_suffix(ESTOQUE_FILE.suffix + ".tmp")
+    tmp.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, ESTOQUE_FILE)
 
 
 def _normalizar_dados_estoque(raw: dict) -> dict:
@@ -1102,6 +1112,16 @@ def _normalizar_dados_estoque(raw: dict) -> dict:
 def _carregar_estoque_sync() -> dict:
     padrao = {"canoas": [], "mgo": []}
     if not ESTOQUE_FILE.exists():
+        semente = BASE_DIR / "estoque_data.json"
+        if semente.exists() and semente.resolve() != ESTOQUE_FILE.resolve():
+            try:
+                ESTOQUE_FILE.parent.mkdir(parents=True, exist_ok=True)
+                ESTOQUE_FILE.write_text(semente.read_text(encoding="utf-8"), encoding="utf-8")
+                print(f"[ESTOQUE] Disco vazio: copiei {semente} -> {ESTOQUE_FILE}", flush=True)
+                raw = json.loads(ESTOQUE_FILE.read_text(encoding="utf-8"))
+                return _normalizar_dados_estoque(raw if isinstance(raw, dict) else {})
+            except Exception as e:
+                print(f"[ESTOQUE] Falha ao semear: {e}", flush=True)
         _salvar_estoque_sync(padrao)
         return padrao
     try:
@@ -1268,13 +1288,13 @@ async def _sincronizar_item_ml(local: str, item_id: str, forcar_catalogo: bool =
                 item["ml_ultima_tentativa"] = int(time.time())
                 if consulta_ml.get("origem") in ("vinculo_mlb", "catalogo_ativo", "mercado_publico"):
                     item["ml_validado_v2"] = True
-                if consulta_ml.get("vinculo_descartado"):
+                if consulta_ml.get("vinculo_descartado") and not item.get("ml_vinculo_manual"):
                     # vínculo automático errado: limpa tudo que veio dele
                     item["ml_item_id"] = None
                     item["imagem_ml"] = None
                     item["preco_medio_ml"] = None
                     item["ganho_estimado_venda"] = None
-                if consulta_ml.get("item_id"):
+                if consulta_ml.get("item_id") and not item.get("ml_vinculo_manual"):
                     item["ml_item_id"] = consulta_ml["item_id"]
                 if consulta_ml.get("origem") == "web" and consulta_ml.get("vinculo_descartado"):
                     item["imagem_ml"] = consulta_ml.get("imagem_ml")
@@ -1692,6 +1712,226 @@ async def _keepalive_loop():
                 pass
 
 
+# ------------------------------------------------------------------
+# AVISOS NO TELEGRAM: vendas, entregas do dia (06h), disputas e perguntas
+# ------------------------------------------------------------------
+AVISOS_STATE_FILE = ESTOQUE_FILE.parent / "ml_avisos_state.json"
+AVISOS_STATUS: dict = {}
+try:
+    from zoneinfo import ZoneInfo
+    TZ_AVISOS = ZoneInfo(os.getenv("AVISOS_TZ", "America/Sao_Paulo"))
+except Exception:
+    TZ_AVISOS = timezone(timedelta(hours=-3))
+
+
+def _avisos_ler() -> dict:
+    try:
+        raw = json.loads(AVISOS_STATE_FILE.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            return raw
+    except Exception:
+        pass
+    return {}
+
+
+def _avisos_salvar(estado: dict):
+    for k in ("orders_vistos", "claims_vistos", "questions_vistas"):
+        lista = estado.get(k)
+        if isinstance(lista, list) and len(lista) > 600:
+            estado[k] = lista[-600:]
+    AVISOS_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = AVISOS_STATE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(estado, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, AVISOS_STATE_FILE)
+
+
+async def _ml_user_id_avisos() -> str | None:
+    ml = TOKENS.get("ml") or _carregar_ml_tokens_sync()
+    uid = ml.get("user_id") if isinstance(ml, dict) else None
+    if uid:
+        return str(uid)
+    st, me = await _ml_get_json("https://api.mercadolibre.com/users/me")
+    if st == 200 and isinstance(me, dict) and me.get("id"):
+        return str(me["id"])
+    return None
+
+
+def _brl(v) -> str:
+    try:
+        return f"R$ {float(v):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    except (TypeError, ValueError):
+        return "R$ -"
+
+
+def _titulo_pedido(o: dict) -> str:
+    partes = []
+    for it in o.get("order_items") or []:
+        t = ((it.get("item") or {}).get("title")) or "Produto"
+        partes.append(f"{t} x{it.get('quantity') or 1}")
+    return " + ".join(partes) or "Produto"
+
+
+async def _avisos_checar_vendas(estado: dict, uid: str, destino: str):
+    st, data = await _ml_get_json(
+        "https://api.mercadolibre.com/orders/search",
+        params={"seller": uid, "sort": "date_desc", "limit": 30},
+    )
+    AVISOS_STATUS["vendas"] = st
+    if st != 200 or not isinstance(data, dict):
+        return
+    pedidos = [o for o in (data.get("results") or []) if isinstance(o, dict)]
+    primeiro = "orders_vistos" not in estado
+    vistos = set(str(x) for x in estado.get("orders_vistos", []))
+    for o in reversed(pedidos):
+        oid = str(o.get("id"))
+        if oid in vistos:
+            continue
+        if str(o.get("status")) not in ("paid", "confirmed"):
+            continue  # só avisa quando o pagamento foi confirmado
+        vistos.add(oid)
+        if primeiro:
+            continue
+        msg = (
+            "💰 VENDA no Mercado Livre!\n"
+            f"{_titulo_pedido(o)}\n"
+            f"Total: {_brl(o.get('total_amount'))}\n"
+            f"Pedido #{oid}"
+        )
+        await _enviar_telegram(destino, msg)
+    estado["orders_vistos"] = list(vistos)
+
+
+async def _avisos_checar_disputas(estado: dict, uid: str, destino: str):
+    st, data = await _ml_get_json(
+        "https://api.mercadolibre.com/post-purchase/v1/claims/search",
+        params={"status": "opened", "limit": 30},
+    )
+    AVISOS_STATUS["disputas"] = st
+    if st != 200 or not isinstance(data, dict):
+        return
+    claims = [c for c in (data.get("data") or data.get("results") or []) if isinstance(c, dict)]
+    primeiro = "claims_vistos" not in estado
+    vistos = set(str(x) for x in estado.get("claims_vistos", []))
+    for c in claims:
+        cid = str(c.get("id"))
+        if cid in vistos:
+            continue
+        vistos.add(cid)
+        if primeiro:
+            continue
+        msg = (
+            "⚠️ DISPUTA / RECLAMAÇÃO aberta!\n"
+            f"Reclamação #{cid} | Pedido #{c.get('resource_id')}\n"
+            f"Tipo: {c.get('type') or '-'} | Etapa: {c.get('stage') or '-'}\n"
+            f"Motivo: {c.get('reason_id') or '-'}\n"
+            "Responda no ML o quanto antes."
+        )
+        await _enviar_telegram(destino, msg)
+    estado["claims_vistos"] = list(vistos)
+
+
+async def _avisos_checar_perguntas(estado: dict, uid: str, destino: str):
+    st, data = await _ml_get_json(
+        "https://api.mercadolibre.com/questions/search",
+        params={"seller_id": uid, "status": "UNANSWERED", "sort_fields": "date_created", "sort_types": "DESC", "limit": 20},
+    )
+    AVISOS_STATUS["perguntas"] = st
+    if st != 200 or not isinstance(data, dict):
+        return
+    perguntas = [q for q in (data.get("questions") or []) if isinstance(q, dict)]
+    primeiro = "questions_vistas" not in estado
+    vistos = set(str(x) for x in estado.get("questions_vistas", []))
+    for q in reversed(perguntas):
+        qid = str(q.get("id"))
+        if qid in vistos:
+            continue
+        vistos.add(qid)
+        if primeiro:
+            continue
+        msg = f"❓ Pergunta nova no anúncio {q.get('item_id')}:\n\"{q.get('text')}\""
+        await _enviar_telegram(destino, msg)
+    estado["questions_vistas"] = list(vistos)
+
+
+async def _avisos_resumo_entregas(estado: dict, uid: str, destino: str):
+    """Uma vez por dia, a partir das 06h (horário de Brasília): o que precisa ser despachado hoje."""
+    agora = datetime.now(TZ_AVISOS)
+    hoje = agora.strftime("%Y-%m-%d")
+    if estado.get("ultimo_resumo") == hoje or not (6 <= agora.hour < 12):
+        return
+    st, data = await _ml_get_json(
+        "https://api.mercadolibre.com/orders/search",
+        params={"seller": uid, "order.status": "paid", "sort": "date_desc", "limit": 50},
+    )
+    AVISOS_STATUS["entregas"] = st
+    if st != 200 or not isinstance(data, dict):
+        return
+    linhas = []
+    for o in data.get("results") or []:
+        if not isinstance(o, dict):
+            continue
+        ship_id = (o.get("shipping") or {}).get("id")
+        if not ship_id:
+            continue
+        s_st, ship = await _ml_get_json(f"https://api.mercadolibre.com/shipments/{ship_id}")
+        await asyncio.sleep(0.2)
+        if s_st != 200 or not isinstance(ship, dict):
+            continue
+        status = str(ship.get("status") or "")
+        if status not in ("ready_to_ship", "pending", "handling"):
+            continue  # já enviado/entregue/cancelado
+        limite = (((ship.get("shipping_option") or {}).get("estimated_handling_limit")) or {}).get("date")
+        limite_dia = str(limite)[:10] if limite else None
+        if limite_dia and limite_dia > hoje:
+            continue  # prazo de despacho é depois de hoje
+        atraso = " ⏰ ATRASADO" if limite_dia and limite_dia < hoje else ""
+        linhas.append(f"• {_titulo_pedido(o)} (pedido #{o.get('id')}){atraso}")
+    estado["ultimo_resumo"] = hoje
+    if linhas:
+        await _enviar_telegram(destino, f"📦 Entregas/despachos de HOJE ({len(linhas)}):\n" + "\n".join(linhas))
+
+
+async def _avisos_rodar_uma_vez(forcar_resumo: bool = False):
+    destino = TELEGRAM_NOTIFY_CHAT_ID
+    if not destino or not TELEGRAM_BOT_TOKEN:
+        AVISOS_STATUS["erro"] = "TELEGRAM_NOTIFY_CHAT_ID/TELEGRAM_BOT_TOKEN ausentes"
+        return
+    uid = await _ml_user_id_avisos()
+    if not uid:
+        AVISOS_STATUS["erro"] = "ML sem autenticação"
+        return
+    AVISOS_STATUS.pop("erro", None)
+    estado = _avisos_ler()
+    ativando = "orders_vistos" not in estado
+    for fn in (_avisos_checar_vendas, _avisos_checar_disputas, _avisos_checar_perguntas):
+        try:
+            await fn(estado, uid, destino)
+        except Exception as exc:
+            AVISOS_STATUS[fn.__name__] = f"erro: {exc}"
+    try:
+        if forcar_resumo:
+            estado.pop("ultimo_resumo", None)
+        await _avisos_resumo_entregas(estado, uid, destino)
+    except Exception as exc:
+        AVISOS_STATUS["resumo"] = f"erro: {exc}"
+    _avisos_salvar(estado)
+    if ativando:
+        await _enviar_telegram(destino, "✅ Avisos do Mercado Livre ativados (vendas, entregas às 6h, disputas e perguntas).")
+
+
+async def _avisos_loop():
+    intervalo = max(2, int(os.getenv("AVISOS_INTERVALO_MIN", "5") or 5))
+    await asyncio.sleep(60)
+    while True:
+        try:
+            await _avisos_rodar_uma_vez()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(f"[AVISOS] erro: {exc}", flush=True)
+        await asyncio.sleep(intervalo * 60)
+
+
 async def _auto_sync_ml_loop():
     """Puxa seus anúncios do ML periodicamente e vincula itens novos do estoque automaticamente."""
     intervalo_min = max(5, int(os.getenv("ML_AUTO_SYNC_MIN", "20") or 20))
@@ -1740,6 +1980,8 @@ async def lifespan(app: FastAPI):
         tasks.append(asyncio.create_task(_keepalive_loop()))
     if TG_SESSION_STRING and TG_CANAL_ALVO:
         tasks.append(asyncio.create_task(_userbot_loop()))
+    if os.getenv("ML_AVISOS", "true").lower() == "true":
+        tasks.append(asyncio.create_task(_avisos_loop()))
     if os.getenv("ML_AUTO_SYNC", "true").lower() == "true":
         tasks.append(asyncio.create_task(_auto_sync_ml_loop()))
     try:
@@ -2106,7 +2348,8 @@ async def estoque_mini_app():
       <div class="card" id="card-add">
         <div class="form-title">+ Adicionar produto</div>
         <div class="grid">
-          <input class="full" id="nome" type="text" placeholder="Nome do produto" />
+          <input class="full" id="mlb-add" type="text" placeholder="MLB do anúncio (ex: MLB123456789) - puxa nome e preço sozinho" />
+          <input class="full" id="nome" type="text" placeholder="Nome (opcional se tiver MLB)" />
           <input id="qtd" type="number" min="1" step="1" value="1" placeholder="Qtd" />
           <input id="preco" type="number" min="0" step="0.01" placeholder="Preço compra (R$)" />
           <select id="local-select">
@@ -2121,7 +2364,6 @@ async def estoque_mini_app():
             <option value="sem categoria">sem categoria</option>
             <option value="geral">geral</option>
           </select>
-          <input class="full" id="mlb-add" type="text" placeholder="Anúncio ML opcional (ex: MLB123456789)" />
         </div>
         <button class="btn-add" onclick="adicionarItem()">Salvar no estoque</button>
       </div>
@@ -2457,7 +2699,10 @@ async def estoque_mini_app():
           const divisao = document.getElementById("divisao-select").value;
           const ml_item_id = document.getElementById("mlb-add").value.trim() || null;
 
-          if (!nome || isNaN(preco_compra)) return;
+          if ((!nome && !ml_item_id) || isNaN(preco_compra)) {
+            setStatus("Informe o MLB (ou o nome) e o preço pago.");
+            return;
+          }
 
           const resp = await fetch("/api/estoque", {
             method: "POST",
@@ -2472,6 +2717,10 @@ async def estoque_mini_app():
             })
           });
           const data = await resp.json();
+          if (!data || !data.ok) {
+            setStatus((data && (data.error || data.erro)) || "Não consegui adicionar o item.");
+            return;
+          }
 
           document.getElementById("nome").value = "";
           document.getElementById("preco").value = "";
@@ -2480,7 +2729,7 @@ async def estoque_mini_app():
           guiaAtual = local;
           await carregar();
 
-          if (data && data.ok && data.item && data.item.id) {
+          if (data && data.ok && data.item && data.item.id && !ml_item_id) {
             await buscarMlItem(local, data.item.id);
           }
         }
@@ -2543,8 +2792,25 @@ async def post_estoque(dados: CriarItemEstoqueRequest):
         return JSONResponse(status_code=400, content={"ok": False, "error": "Local deve ser 'canoas' ou 'mgo'."})
 
     nome_limpo = (dados.nome or "").strip()
+    mlb_novo = _normalizar_mlb_id(dados.ml_item_id)
+    dados_ml: dict | None = None
+    if mlb_novo:
+        dados_ml = await _buscar_dados_ml_produto(
+            nome_limpo or mlb_novo,
+            preco_compra=float(dados.preco_compra or 0.0),
+            ml_item_id=mlb_novo,
+        )
+        if not dados_ml.get("ok") or dados_ml.get("origem") != "vinculo_mlb":
+            dados_ml = None
+            if not nome_limpo:
+                return JSONResponse(status_code=400, content={
+                    "ok": False,
+                    "error": f"Não consegui ler o anúncio {mlb_novo} no ML. Confira o MLB (ou a autenticação do ML) e tente de novo.",
+                })
+        elif not nome_limpo:
+            nome_limpo = str(dados_ml.get("titulo_ml") or "").strip()
     if not nome_limpo:
-        return JSONResponse(status_code=400, content={"ok": False, "error": "Nome obrigatório."})
+        return JSONResponse(status_code=400, content={"ok": False, "error": "Informe o MLB ou o nome do produto."})
 
     div_limpa = _normalizar_divisao(dados.divisao, nome_limpo)
     agora_ms = int(time.time() * 1000)
@@ -2564,11 +2830,12 @@ async def post_estoque(dados: CriarItemEstoqueRequest):
             "bloco_planilha": div_limpa,
             "criado_em": agora_ms,
             "vendido_em": agora_ms if max(0, int(dados.quantidade)) == 0 else None,
-            "preco_medio_ml": None,
-            "ganho_estimado_venda": None,
-            "imagem_ml": None,
-            "ml_item_id": _normalizar_mlb_id(dados.ml_item_id),
-            "ml_vinculo_manual": bool(_normalizar_mlb_id(dados.ml_item_id)),
+            "preco_medio_ml": (dados_ml or {}).get("preco_medio_ml"),
+            "ganho_estimado_venda": (dados_ml or {}).get("ganho_estimado_venda"),
+            "imagem_ml": (dados_ml or {}).get("imagem_ml"),
+            "ml_item_id": mlb_novo,
+            "ml_vinculo_manual": bool(mlb_novo),
+            "ml_validado_v2": bool(mlb_novo),
         }
         dados_atuais[local_limpo].append(novo_item)
         _salvar_estoque_sync(dados_atuais)
@@ -2666,6 +2933,14 @@ async def get_ml_buscar_produto(q: str, custo: float = 0.0, ml_item_id: str | No
         return JSONResponse(status_code=400, content=res)
     res["mercado_publico_status"] = MERCADO_PUBLICO_STATUS.get("ultimo_status")
     return res
+
+
+@app.get("/api/avisos/status")
+async def get_avisos_status(rodar: bool = False, resumo: bool = False):
+    """Diagnóstico: mostra o status HTTP de cada consulta ao ML (200 = ok). ?rodar=1 roda agora; ?resumo=1 força o resumo de entregas."""
+    if rodar or resumo:
+        await _avisos_rodar_uma_vez(forcar_resumo=resumo)
+    return {"status": AVISOS_STATUS, "destino_configurado": bool(TELEGRAM_NOTIFY_CHAT_ID), "estado_existe": AVISOS_STATE_FILE.exists()}
 
 
 @app.get("/favicon.ico", include_in_schema=False)
