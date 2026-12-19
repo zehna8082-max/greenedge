@@ -2794,7 +2794,7 @@ async def estoque_mini_app():
           <h1>Estoque</h1>
           <div class="sub" id="resumo-topo">Carregando...</div>
         </div>
-        <button class="btn-sync-all" id="btn-sync-all" onclick="sincronizarLocal()">Atualizar todos (ML)</button>
+        <button class="btn-sync-all" id="btn-sync-all" onclick="sincronizarLocal()">Meus anúncios (ML)</button>
       </div>
       <div class="status-msg" id="status-msg"></div>
       <div class="resumo-card" id="lucro-total"></div>
@@ -2886,6 +2886,7 @@ async def estoque_mini_app():
         function selecionarGuia(guia) {
           guiaAtual = guia;
           if (guia === "canoas" || guia === "mgo") {
+            ultimaGuiaLocal = guia;
             document.getElementById("local-select").value = guia;
             document.getElementById("btn-sync-all").style.display = "inline-block";
           } else {
@@ -2896,7 +2897,7 @@ async def estoque_mini_app():
           document.getElementById("tab-vendidos").classList.toggle("active", guia === "vendidos");
           document.getElementById("tab-envios").classList.toggle("active", guia === "envios");
           document.getElementById("lucro-total").style.display = guia === "vendidos" ? "block" : "none";
-          document.getElementById("card-add").style.display = (guia === "vendidos" || guia === "envios") ? "none" : "block";
+          document.getElementById("card-add").style.display = (guia === "vendidos" || guia === "envios" || guia === "anuncios") ? "none" : "block";
           renderDivisoes();
           render();
         }
@@ -3078,6 +3079,7 @@ async def estoque_mini_app():
         function render() {
           const box = document.getElementById("lista-itens");
           if (guiaAtual === "envios") { renderEnvios(false); return; }
+          if (guiaAtual === "anuncios") { renderAnuncios(); return; }
           box.className = visao === "grade" ? "modo-grade" : "";
           const resumoBox = document.getElementById("resumo-sem-estoque");
           const busca = (document.getElementById("busca-nome").value || "").trim().toLowerCase();
@@ -3356,41 +3358,59 @@ async def estoque_mini_app():
           }
         }
 
-        async function sincronizarLocal() {
-          if (guiaAtual !== "canoas" && guiaAtual !== "mgo") return;
-          const btn = document.getElementById("btn-sync-all");
-          if (btn) {
-            btn.textContent = "Atualizando...";
-            btn.disabled = true;
-          }
-          setStatus("Baixando catálogo ativo e preenchendo apenas itens novos/sem dados...");
+        let ultimaGuiaLocal = "canoas";
+
+        function esc(t) {
+          return String(t === null || t === undefined ? "" : t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+        }
+
+        function sincronizarLocal() {
+          selecionarGuia("anuncios");
+        }
+
+        async function renderAnuncios() {
+          const box = document.getElementById("lista-itens");
+          document.getElementById("resumo-sem-estoque").innerHTML = "";
+          box.className = "";
+          box.innerHTML = '<div class="vazio">Buscando seus anúncios no ML...</div>';
+          let d = null;
           try {
-            const resp = await fetch("/api/estoque/sincronizar-ml-local", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                local: guiaAtual,
-                apenas_novos_ou_sem_dados: true,
-                forcar_catalogo: true
-              })
-            });
-            const data = await resp.json();
-            if (!resp.ok || !data.ok) {
-              setStatus(data.error || "Falha ao atualizar todos.");
-            } else {
-              setStatus(
-                `Atualizados: ${data.atualizados} · Mantidos (já existentes): ${data.ignorados_ja_existentes} · Sem match: ${data.sem_match}`
-              );
-            }
-            await carregar();
+            const r = await fetch("/api/ml/anuncios");
+            d = await r.json();
           } catch (e) {
-            setStatus("Erro de rede ao atualizar todos.");
-          } finally {
-            if (btn) {
-              btn.textContent = "Atualizar todos (ML)";
-              btn.disabled = false;
-            }
+            d = { ok: false, error: "Erro de rede." };
           }
+          if (guiaAtual !== "anuncios") return;
+          if (!d || !d.ok) {
+            box.innerHTML = `<div class="vazio">${esc((d && d.error) || "Não consegui buscar os anúncios.")}</div>`;
+            return;
+          }
+          document.getElementById("resumo-topo").textContent = `Meus anúncios ativos no ML: ${d.total}`;
+          box.className = visao === "grade" ? "modo-grade" : "";
+          box.innerHTML = d.anuncios.map((a) => {
+            const codigo = String(a.id || "").replace("MLB", "");
+            return `
+              <div class="item">
+                <div class="item-header">
+                  ${a.imagem ? `<img class="item-thumb" src="${esc(a.imagem)}" alt="Anúncio" loading="lazy" onerror="this.style.display='none'" />` : ""}
+                  <div class="item-body">
+                    <div class="item-nome">${esc(a.titulo)}</div>
+                  </div>
+                </div>
+                <div class="linha">Código da venda: <strong>${esc(codigo)}</strong></div>
+                <div class="linha">Preço no ML: <strong>${a.preco !== null && a.preco !== undefined ? fmtBRL(a.preco) : "—"}</strong></div>
+                <div class="acoes">
+                  <button class="btn-sm" onclick="usarNoCadastro('${esc(codigo)}')">Usar no cadastro</button>
+                </div>
+              </div>`;
+          }).join("");
+        }
+
+        function usarNoCadastro(codigo) {
+          selecionarGuia(ultimaGuiaLocal);
+          document.getElementById("mlb-add").value = codigo;
+          const card = document.getElementById("card-add");
+          card.scrollIntoView({ behavior: "smooth", block: "start" });
         }
 
         async function adicionarItem() {
@@ -3806,6 +3826,27 @@ async def post_estoque_restaurar(request: Request):
             pass
         _salvar_estoque_sync(_normalizar_dados_estoque(raw))
     return {"ok": True}
+
+
+@app.get("/api/ml/anuncios")
+async def get_ml_anuncios(forcar: bool = True):
+    """Todos os seus anúncios ativos no ML (sem tentar encaixar em nada do estoque)."""
+    itens = await _carregar_catalogo_ativo_ml(forcar_atualizar=forcar)
+    if not itens:
+        return JSONResponse(status_code=400, content={
+            "ok": False,
+            "error": "Não veio nenhum anúncio. Confira se o ML está autenticado e se você tem anúncios ativos.",
+        })
+    lista = []
+    for it in itens:
+        lista.append({
+            "id": it.get("id"),
+            "titulo": it.get("title"),
+            "preco": it.get("price"),
+            "imagem": _extrair_foto_item_ml(it),
+            "estoque_ml": it.get("available_quantity"),
+        })
+    return {"ok": True, "total": len(lista), "anuncios": lista}
 
 
 @app.get("/api/ml/recebo")
