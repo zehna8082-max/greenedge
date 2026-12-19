@@ -1153,7 +1153,13 @@ class SincronizarMlLocalRequest(BaseModel):
     forcar_catalogo: bool = True
 
 
+ULTIMA_ALTERACAO = 0.0
+
+
 def _salvar_estoque_sync(dados: dict):
+    global ULTIMA_ALTERACAO
+    dados["atualizado_em"] = int(time.time() * 1000)   # usado p/ nunca trocar dados novos por backup velho
+    ULTIMA_ALTERACAO = time.time()
     ESTOQUE_FILE.parent.mkdir(parents=True, exist_ok=True)
     tmp = ESTOQUE_FILE.with_suffix(ESTOQUE_FILE.suffix + ".tmp")
     tmp.write_text(json.dumps(dados, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1196,7 +1202,11 @@ def _normalizar_dados_estoque(raw: dict) -> dict:
                 rec["id"] = f"v_{it.get('id')}_mig"
                 vendas.append(rec)
 
-    return {"canoas": canoas, "mgo": mgo, "vendas": vendas}
+    out = {"canoas": canoas, "mgo": mgo, "vendas": vendas}
+    for k in ("ml_vendas_desde", "ml_orders_registrados", "atualizado_em"):
+        if raw.get(k) is not None:
+            out[k] = raw[k]
+    return out
 
 
 def _nova_venda(local: str, item: dict, unidades: int, venda, taxa, estimado: bool, quando=None,
@@ -2019,11 +2029,13 @@ def _titulo_pedido(o: dict) -> str:
     return " + ".join(partes) or "Produto"
 
 
-async def _registrar_venda_ml(o: dict) -> list[str]:
+async def _registrar_venda_ml(o: dict, resultado: dict | None = None) -> list[str]:
     """Venda detectada pela API do ML: baixa o estoque e grava em Vendidos com preço e taxa REAIS.
     Se você já tinha dado '-1 (venda)' à mão para esse item nos últimos 3 dias, esse registro é
     reescrito com os valores da API (sem baixar o estoque de novo)."""
     notas: list[str] = []
+    if resultado is not None:
+        resultado["completo"] = True
     oid = str(o.get("id"))
     itens = [oi for oi in (o.get("order_items") or []) if isinstance(oi, dict)]
     total_un = sum(int(oi.get("quantity") or 1) for oi in itens) or 1
@@ -2059,6 +2071,8 @@ async def _registrar_venda_ml(o: dict) -> list[str]:
                         break
             if alvo is None:
                 notas.append(f"⚠️ Não achei {mlb or 'o anúncio'} no estoque, venda não registrada na guia Vendidos.")
+                if resultado is not None:
+                    resultado["completo"] = False
                 continue
             if any(v.get("api_order_id") == oid and v.get("item_id") == alvo.get("id") for v in dados.get("vendas", [])):
                 continue
@@ -2094,40 +2108,87 @@ async def _registrar_venda_ml(o: dict) -> list[str]:
     return notas
 
 
-async def _avisos_checar_vendas(estado: dict, uid: str, destino: str):
-    st, data = await _ml_get_json(
-        "https://api.mercadolibre.com/orders/search",
-        params={"seller": uid, "sort": "date_desc", "limit": 30},
-    )
-    AVISOS_STATUS["vendas"] = st
-    if st != 200 or not isinstance(data, dict):
-        return
-    pedidos = [o for o in (data.get("results") or []) if isinstance(o, dict)]
-    primeiro = "orders_vistos" not in estado
+def _ms_pedido(o: dict) -> int | None:
+    try:
+        txt = str(o.get("date_created") or o.get("date_closed") or "")
+        return int(datetime.fromisoformat(txt.replace("Z", "+00:00")).timestamp() * 1000)
+    except Exception:
+        return None
+
+
+async def _avisos_checar_vendas(estado: dict, uid: str, destino: str | None):
+    """Registra em Vendidos TODA venda paga do ML feita depois da ativação (mesmo se o servidor ficou
+    fora do ar ou o Telegram não está configurado) e avisa no Telegram se possível."""
+    pedidos = []
+    for off in (0, 50):
+        st, data = await _ml_get_json(
+            "https://api.mercadolibre.com/orders/search",
+            params={"seller": uid, "sort": "date_desc", "limit": 50, "offset": off},
+        )
+        AVISOS_STATUS["vendas"] = st
+        if st != 200 or not isinstance(data, dict):
+            if off == 0:
+                return
+            break
+        lote = [o for o in (data.get("results") or []) if isinstance(o, dict)]
+        pedidos += lote
+        if len(lote) < 50:
+            break
+    agora_ms = int(time.time() * 1000)
+    async with ESTOQUE_LOCK:
+        d = _carregar_estoque_sync()
+        if d.get("ml_vendas_desde") is None:
+            d["ml_vendas_desde"] = agora_ms   # vendas anteriores a isso já foram tratadas à mão
+            _salvar_estoque_sync(d)
+        desde = int(d["ml_vendas_desde"])
+        registrados = set(str(x) for x in d.get("ml_orders_registrados", []))
+        registrados |= {str(v.get("api_order_id")) for v in d.get("vendas", []) if v.get("api_order_id")}
     vistos = set(str(x) for x in estado.get("orders_vistos", []))
+    sem_match = set(str(x) for x in estado.get("orders_sem_match", []))
     for o in reversed(pedidos):
         oid = str(o.get("id"))
-        if oid in vistos:
-            continue
         if str(o.get("status")) not in ("paid", "confirmed"):
-            continue  # só avisa quando o pagamento foi confirmado
-        vistos.add(oid)
-        if primeiro:
             continue
+        ms = _ms_pedido(o)
+        if ms is not None and ms < desde:
+            vistos.add(oid)
+            continue
+        if oid in registrados:
+            continue
+        res: dict = {}
         try:
-            notas = await _registrar_venda_ml(o)
+            notas = await _registrar_venda_ml(o, res)
         except Exception as exc:
             notas = [f"(não consegui registrar na guia Vendidos: {exc})"]
-        msg = (
-            "💰 VENDA no Mercado Livre!\n"
-            f"{_titulo_pedido(o)}\n"
-            f"Total: {_brl(o.get('total_amount'))}\n"
-            f"Pedido #{oid}"
-        )
-        if notas:
-            msg += "\n" + "\n".join(notas)
-        await _enviar_telegram(destino, msg)
+            res["completo"] = False
+        if res.get("completo"):
+            async with ESTOQUE_LOCK:
+                d = _carregar_estoque_sync()
+                lst = [str(x) for x in d.get("ml_orders_registrados", [])]
+                lst.append(oid)
+                d["ml_orders_registrados"] = lst[-1000:]
+                _salvar_estoque_sync(d)
+            registrados.add(oid)
+            sem_match.discard(oid)
+        elif oid in sem_match:
+            continue   # já avisei que não achei; tento de novo em silêncio
+        else:
+            sem_match.add(oid)
+        if oid in vistos and res.get("completo"):
+            continue
+        vistos.add(oid)
+        if destino and TELEGRAM_BOT_TOKEN:
+            msg = (
+                "💰 VENDA no Mercado Livre!\n"
+                f"{_titulo_pedido(o)}\n"
+                f"Total: {_brl(o.get('total_amount'))}\n"
+                f"Pedido #{oid}"
+            )
+            if notas:
+                msg += "\n" + "\n".join(notas)
+            await _enviar_telegram(destino, msg)
     estado["orders_vistos"] = list(vistos)
+    estado["orders_sem_match"] = list(sem_match)[-200:]
 
 
 async def _avisos_checar_novos_anuncios(estado: dict, uid: str, destino: str):
@@ -2267,16 +2328,22 @@ async def _avisos_resumo_entregas(estado: dict, uid: str, destino: str):
 
 async def _avisos_rodar_uma_vez(forcar_resumo: bool = False):
     destino = TELEGRAM_NOTIFY_CHAT_ID
-    if not destino or not TELEGRAM_BOT_TOKEN:
-        AVISOS_STATUS["erro"] = "TELEGRAM_NOTIFY_CHAT_ID/TELEGRAM_BOT_TOKEN ausentes"
-        return
     uid = await _ml_user_id_avisos()
     if not uid:
         AVISOS_STATUS["erro"] = "ML sem autenticação"
         return
+    if not destino or not TELEGRAM_BOT_TOKEN:
+        AVISOS_STATUS["erro"] = "TELEGRAM_NOTIFY_CHAT_ID/TELEGRAM_BOT_TOKEN ausentes (só registrando vendas)"
+        estado = _avisos_ler()
+        try:
+            await _avisos_checar_vendas(estado, uid, None)
+        except Exception as exc:
+            AVISOS_STATUS["_avisos_checar_vendas"] = f"erro: {exc}"
+        _avisos_salvar(estado)
+        return
     AVISOS_STATUS.pop("erro", None)
     estado = _avisos_ler()
-    ativando = "orders_vistos" not in estado
+    ativando = "orders_vistos" not in estado and bool(destino)
     for fn in (_avisos_checar_vendas, _avisos_checar_novos_anuncios, _avisos_checar_disputas, _avisos_checar_perguntas):
         try:
             await fn(estado, uid, destino)
@@ -2456,24 +2523,48 @@ async def _github_ler_backup() -> str | None:
         return r.text if r.status_code == 200 else None
 
 
+def _ts_dados(raw) -> int:
+    try:
+        return int((raw or {}).get("atualizado_em") or 0)
+    except Exception:
+        return 0
+
+
 async def _restaurar_backup_na_partida():
-    """Se o arquivo do estoque não existe (deploy novo sem disco), tenta voltar do backup no GitHub."""
+    """Sem Disk, cada deploy volta o arquivo do repositório (antigo). Aqui o backup do GitHub vence
+    sempre que for mais novo que o arquivo local (ou se o local estiver vazio/ilegível/ausente)."""
+    local_raw = None
     if ESTOQUE_FILE.exists():
-        return
+        try:
+            local_raw = json.loads(ESTOQUE_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            local_raw = None
     try:
         txt = await _github_ler_backup()
         if not txt:
             return
         raw = json.loads(txt)
-        if isinstance(raw, dict) and _total_itens_estoque(_normalizar_dados_estoque(dict(raw))) > 0:
+        if not isinstance(raw, dict) or _total_itens_estoque(_normalizar_dados_estoque(dict(raw))) == 0:
+            return
+        local_vazio = (not isinstance(local_raw, dict)) or _total_itens_estoque(_normalizar_dados_estoque(dict(local_raw))) == 0
+        ts_remoto = _ts_dados(raw) or 1
+        ts_local = _ts_dados(local_raw)
+        if local_vazio or ts_remoto > ts_local:
+            if ESTOQUE_FILE.exists():
+                try:
+                    pasta = ESTOQUE_FILE.parent / "backups"
+                    pasta.mkdir(parents=True, exist_ok=True)
+                    (pasta / f"antes_restaurar_{int(time.time())}.json").write_text(ESTOQUE_FILE.read_text(encoding="utf-8"), encoding="utf-8")
+                except Exception:
+                    pass
             _salvar_estoque_sync(raw)
-            print("[BACKUP] Estoque restaurado do GitHub.", flush=True)
+            print("[BACKUP] Estoque restaurado do GitHub (backup mais novo que o arquivo local).", flush=True)
             BACKUP_STATUS["restaurado_em"] = int(time.time())
     except Exception as exc:
         print(f"[BACKUP] Falha ao restaurar: {exc}", flush=True)
 
 
-async def _fazer_backup_estoque(enviar_telegram: bool = False) -> dict:
+async def _fazer_backup_estoque(enviar_telegram: bool = False, rapido: bool = False) -> dict:
     async with ESTOQUE_LOCK:
         dados = _carregar_estoque_sync()
     if _total_itens_estoque(dados) == 0:
@@ -2481,8 +2572,19 @@ async def _fazer_backup_estoque(enviar_telegram: bool = False) -> dict:
         return BACKUP_STATUS
     conteudo = json.dumps(dados, ensure_ascii=False, indent=2)
     agora = datetime.now(TZ_AVISOS)
+    # nunca sobrescreve um backup do GitHub mais novo que os dados daqui (ex.: deploy sem Disk voltou ao arquivo antigo)
+    pular_github = False
+    try:
+        remoto = await _github_ler_backup()
+        if remoto and _ts_dados(json.loads(remoto)) > _ts_dados(dados):
+            pular_github = True
+            BACKUP_STATUS["github"] = "ignorado (o backup do GitHub é mais novo que os dados locais)"
+    except Exception:
+        pass
     # 1) cópia local (pasta backups, guarda as 20 últimas)
     try:
+        if rapido:
+            raise RuntimeError("rapido")
         pasta = ESTOQUE_FILE.parent / "backups"
         pasta.mkdir(parents=True, exist_ok=True)
         (pasta / f"estoque_{agora.strftime('%Y%m%d_%H%M')}.json").write_text(conteudo, encoding="utf-8")
@@ -2492,10 +2594,12 @@ async def _fazer_backup_estoque(enviar_telegram: bool = False) -> dict:
                 velho.unlink(missing_ok=True)
         BACKUP_STATUS["local"] = "ok"
     except Exception as exc:
-        BACKUP_STATUS["local"] = f"erro: {exc}"
+        if not rapido:
+            BACKUP_STATUS["local"] = f"erro: {exc}"
     # 2) GitHub (branch separada: não dispara deploy)
     try:
-        BACKUP_STATUS["github"] = await _github_salvar_backup(conteudo, f"estoque_{agora.strftime('%Y%m%d_%H%M')}.json")
+        if not pular_github:
+            BACKUP_STATUS["github"] = await _github_salvar_backup(conteudo, None if rapido else f"estoque_{agora.strftime('%Y%m%d_%H%M')}.json")
     except Exception as exc:
         BACKUP_STATUS["github"] = f"erro: {exc}"
     # 3) Telegram (arquivo .json no seu chat)
@@ -2525,6 +2629,23 @@ async def _backup_loop():
         except Exception as exc:
             print(f"[BACKUP] erro: {exc}", flush=True)
         await asyncio.sleep(horas * 3600)
+
+
+async def _backup_rapido_loop():
+    """Sem Disk os dados só sobrevivem a deploys se estiverem no GitHub: ~45s depois de qualquer
+    alteração, o estoque mais recente é gravado na branch de backup (sem disparar deploy)."""
+    ultimo = 0.0
+    await asyncio.sleep(90)
+    while True:
+        try:
+            if ULTIMA_ALTERACAO > ultimo and time.time() - ULTIMA_ALTERACAO >= 45:
+                ultimo = ULTIMA_ALTERACAO
+                await _fazer_backup_estoque(rapido=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(f"[BACKUP] erro (rápido): {exc}", flush=True)
+        await asyncio.sleep(20)
 
 
 async def _auto_sync_ml_loop():
@@ -2579,6 +2700,7 @@ async def lifespan(app: FastAPI):
         tasks.append(asyncio.create_task(_userbot_loop()))
     if os.getenv("BACKUP_ESTOQUE", "true").lower() == "true":
         tasks.append(asyncio.create_task(_backup_loop()))
+        tasks.append(asyncio.create_task(_backup_rapido_loop()))
     if os.getenv("ML_AVISOS", "true").lower() == "true":
         tasks.append(asyncio.create_task(_avisos_loop()))
     if os.getenv("ML_AUTO_SYNC", "true").lower() == "true":
@@ -2956,7 +3078,11 @@ async def estoque_mini_app():
           <h1>Estoque</h1>
           <div class="sub" id="resumo-topo">Carregando...</div>
         </div>
-        <button class="btn-sync-all" id="btn-github" onclick="salvarNoGithub()">💾 Salvar</button>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+          <button class="btn-sync-all" id="btn-github" onclick="salvarNoGithub()">💾 Salvar</button>
+          <button class="btn-sync-all" onclick="document.getElementById('arq-restaurar').click()">♻️ Restaurar</button>
+          <input type="file" id="arq-restaurar" accept=".json,application/json" style="display:none" onchange="restaurarBackup(this)" />
+        </div>
       </div>
       <div class="status-msg" id="status-msg"></div>
       <div id="novos-anuncios"></div>
@@ -2997,6 +3123,8 @@ async def estoque_mini_app():
             <input class="full" id="preco-ml-add" type="number" min="0" step="0.01" placeholder="Preço no ML (R$)" />
             <input id="qtd" type="number" min="1" step="1" value="1" placeholder="Qtd" />
             <input id="preco" type="number" min="0" step="0.01" placeholder="Preço de compra" />
+            <input class="full" id="ml-foto" type="file" accept="image/*" onchange="escolherFoto(this, 'ml-prev')" />
+            <img class="foto-prev full" id="ml-prev" alt="Foto" />
             <select id="local-select">
               <option value="canoas">Estoque Canoas</option>
               <option value="mgo">Estoque Montenegro</option>
@@ -3028,7 +3156,7 @@ async def estoque_mini_app():
               <option value="geral">geral</option>
             </select>
             <div class="full linha" id="pf-lucro">Lucro: —</div>
-            <input class="full" id="pf-foto" type="file" accept="image/*" onchange="escolherFoto(this)" />
+            <input class="full" id="pf-foto" type="file" accept="image/*" onchange="escolherFoto(this, 'pf-prev')" />
             <img class="foto-prev full" id="pf-prev" alt="Foto" />
           </div>
           <button class="btn-add" onclick="adicionarItem()">Salvar no estoque</button>
@@ -3271,6 +3399,20 @@ async def estoque_mini_app():
           renderDivisoes();
           selecionarGuia(guiaAtual);
           carregarNovosAnuncios();
+          avisoPersistencia();
+        }
+
+        let _persChecado = false;
+        async function avisoPersistencia() {
+          if (_persChecado) return;
+          _persChecado = true;
+          try {
+            const r = await fetch("/api/persistencia");
+            const d = await r.json();
+            if (d && d.estoque && !d.estoque.dentro_de_disk_persistente) {
+              setStatus("⚠️ O estoque NÃO está no Disk (/data): os dados somem a cada deploy. Ajuste ESTOQUE_FILE_PATH=/data/estoque_data.json no Render.");
+            }
+          } catch (e) {}
         }
 
         function nomeLocal(loc) { return loc === "mgo" ? "Montenegro" : "Canoas"; }
@@ -3301,7 +3443,7 @@ async def estoque_mini_app():
             · ${r.unidades} un. vendida(s)${r.semPreco ? ` · ${r.semPreco} sem preço de venda (não entram no lucro)` : ""}</div>`;
         }
 
-        async function salvarRegistroVenda(vid) {
+        async function salvarRegistroVenda(vid, silencioso) {
           const vRaw = document.getElementById(`rv-venda-${vid}`).value.trim().replace(",", ".");
           const rRaw = document.getElementById(`rv-rec-${vid}`).value.trim().replace(",", ".");
           const uRaw = document.getElementById(`rv-un-${vid}`).value.trim();
@@ -3316,6 +3458,7 @@ async def estoque_mini_app():
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(body)
           });
+          if (silencioso) { setStatus("Salvo ✓"); return; }
           await carregar();
         }
 
@@ -3587,12 +3730,12 @@ async def estoque_mini_app():
                 <div class="linha">Você recebe: <strong>${recVal !== null ? fmtBRL(recVal) : "—"}</strong></div>`;
             const boxes = porFora ? `
                 <div class="vinculo-box">
-                  <input id="rec-${item.id}" type="number" step="0.01" placeholder="Valor a receber" value="${recVal !== null ? recVal : ""}" />
+                  <input id="rec-${item.id}" onchange="salvarRecebo('${guiaAtual}', '${item.id}', true)" type="number" step="0.01" placeholder="Valor a receber" value="${recVal !== null ? recVal : ""}" />
                   <button class="btn-sm" onclick="salvarRecebo('${guiaAtual}', '${item.id}')">Salvar</button>
                 </div>` : `
                 ${semCodigo ? `
                 <div class="vinculo-box">
-                  <input id="pml-${item.id}" type="number" step="0.01" placeholder="Preço no ML (R$)" value="${mediaMl !== null ? mediaMl : ""}" />
+                  <input id="pml-${item.id}" onchange="salvarPrecoMl('${guiaAtual}', '${item.id}', true)" type="number" step="0.01" placeholder="Preço no ML (R$)" value="${mediaMl !== null ? mediaMl : ""}" />
                   <button class="btn-sm" onclick="salvarPrecoMl('${guiaAtual}', '${item.id}')">Salvar</button>
                 </div>` : ""}
                 <div class="vinculo-box">
@@ -3601,7 +3744,7 @@ async def estoque_mini_app():
                 </div>
                 ${recVal === null ? `
                 <div class="vinculo-box">
-                  <input id="rec-${item.id}" type="number" step="0.01" placeholder="Digite quanto recebe" />
+                  <input id="rec-${item.id}" onchange="salvarRecebo('${guiaAtual}', '${item.id}', true)" type="number" step="0.01" placeholder="Digite quanto recebe" />
                   <button class="btn-sm" onclick="salvarRecebo('${guiaAtual}', '${item.id}')">Salvar</button>
                 </div>` : ""}`;
             return `
@@ -3655,6 +3798,19 @@ async def estoque_mini_app():
           }
         }
 
+        async function restaurarBackup(input) {
+          const f = input.files && input.files[0];
+          input.value = "";
+          if (!f) return;
+          let raw;
+          try { raw = JSON.parse(await f.text()); } catch (e) { setStatus("Arquivo inválido."); return; }
+          const n = ((raw.canoas || []).length) + ((raw.mgo || []).length);
+          if (!(await confirmar(`Restaurar este backup (${n} itens, ${(raw.vendas || []).length} vendas)? O estoque atual é substituído (uma cópia dele é guardada).`, "Restaurar"))) return;
+          const r = await postJSON("/api/estoque/restaurar", raw);
+          setStatus(r.ok ? "Backup restaurado." : (r.data.error || "Não restaurou."));
+          await carregar();
+        }
+
         async function removerItem(loc, itemId) {
           if (!(await confirmar("Remover este item do catálogo? NÃO será contado como venda.", "Remover item"))) return;
           const resp = await fetch("/api/estoque/remover", {
@@ -3666,7 +3822,7 @@ async def estoque_mini_app():
           await carregar();
         }
 
-        async function salvarRecebo(loc, itemId) {
+        async function salvarRecebo(loc, itemId, silencioso) {
           const raw = document.getElementById(`rec-${itemId}`).value.trim().replace(",", ".");
           const v = raw === "" ? 0 : parseFloat(raw);
           if (isNaN(v)) { setStatus("Valor inválido."); return; }
@@ -3675,6 +3831,7 @@ async def estoque_mini_app():
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ local: loc, item_id: itemId, recebo_ml: v })
           });
+          if (silencioso) { setStatus("Salvo ✓"); return; }
           await carregar();
         }
 
@@ -3770,9 +3927,9 @@ async def estoque_mini_app():
           el.innerHTML = `Lucro: <span class="${l >= 0 ? "lucro-ok" : "lucro-neg"}">${fmtBRL(l)}</span>`;
         }
 
-        function escolherFoto(input) {
+        function escolherFoto(input, prevId) {
           fotoPF = null;
-          const prev = document.getElementById("pf-prev");
+          const prev = document.getElementById(prevId || "pf-prev");
           prev.style.display = "none";
           const f = input.files && input.files[0];
           if (!f) return;
@@ -3864,15 +4021,17 @@ async def estoque_mini_app():
               local: document.getElementById("local-select").value, nome,
               quantidade: isNaN(quantidade) ? 1 : quantidade, preco_compra,
               divisao: document.getElementById("divisao-select").value, ml_item_id,
-              preco_ml: (!ml_item_id && !isNaN(pmRaw)) ? pmRaw : null
+              preco_ml: (!ml_item_id && !isNaN(pmRaw)) ? pmRaw : null,
+              imagem: fotoPF
             };
           }
           const r = await postJSON("/api/estoque", body);
           if (!r.ok) { setStatus(r.data.error || r.data.erro || "Não consegui adicionar o item."); return; }
-          ["nome", "preco", "mlb-add", "preco-ml-add", "pf-nome", "pf-pago", "pf-receber", "pf-foto"].forEach((i) => { document.getElementById(i).value = ""; });
+          ["nome", "preco", "mlb-add", "preco-ml-add", "pf-nome", "pf-pago", "pf-receber", "pf-foto", "ml-foto"].forEach((i) => { document.getElementById(i).value = ""; });
           document.getElementById("qtd").value = "1";
           document.getElementById("pf-qtd").value = "1";
           document.getElementById("pf-prev").style.display = "none";
+          document.getElementById("ml-prev").style.display = "none";
           fotoPF = null;
           atualizarPrecoMlCampo();
           atualizarLucroPF();
@@ -3918,10 +4077,11 @@ async def estoque_mini_app():
           await carregar();
         }
 
-        async function salvarPrecoMl(loc, itemId) {
+        async function salvarPrecoMl(loc, itemId, silencioso) {
           const v = parseFloat(document.getElementById(`pml-${itemId}`).value.replace(",", "."));
           if (isNaN(v)) { setStatus("Valor inválido."); return; }
           await postJSON("/api/estoque/atualizar-item", { local: loc, item_id: itemId, preco_medio_ml: v });
+          if (silencioso) { setStatus("Salvo ✓"); return; }
           await carregar();
         }
 
@@ -3950,9 +4110,9 @@ async def estoque_mini_app():
             <div class="reg-linha">
               <div class="linha">${data} · ${origem} · ${u} un. · Lucro: <span class="${cls}">${lucroTot !== null ? fmtBRL(lucroTot) : "—"}</span>${v.estimado ? " (estimado)" : ""}</div>
               <div class="venda-box">
-                <input id="rv-venda-${v.id}" type="number" step="0.01" placeholder="Venda (R$)" value="${pv !== null ? pv : ""}" />
-                <input id="rv-rec-${v.id}" type="number" step="0.01" placeholder="Recebido (R$)" value="${pv !== null ? (pv - tx).toFixed(2) : ""}" />
-                <input id="rv-un-${v.id}" type="number" min="1" step="1" placeholder="Un." value="${u}" />
+                <input id="rv-venda-${v.id}" onchange="salvarRegistroVenda('${v.id}', true)" type="number" step="0.01" placeholder="Venda (R$)" value="${pv !== null ? pv : ""}" />
+                <input id="rv-rec-${v.id}" onchange="salvarRegistroVenda('${v.id}', true)" type="number" step="0.01" placeholder="Recebido (R$)" value="${pv !== null ? (pv - tx).toFixed(2) : ""}" />
+                <input id="rv-un-${v.id}" onchange="salvarRegistroVenda('${v.id}', true)" type="number" min="1" step="1" placeholder="Un." value="${u}" />
                 <button class="btn-sm" onclick="salvarRegistroVenda('${v.id}')">Salvar</button>
               </div>
               <div class="acoes"><button class="btn-sm" onclick="desfazerVenda('${v.id}')">Desfazer venda</button></div>
