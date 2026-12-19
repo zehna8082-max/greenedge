@@ -1182,10 +1182,7 @@ async def _baixar_estoque_por_venda(
         item["quantidade"] = nova_qtd
         unidades_reais = atual - nova_qtd
 
-        if por_fora:
-            taxa_efetiva = 0.0
-        else:
-            taxa_efetiva = taxa
+        taxa_efetiva = 0.0 if por_fora else taxa
 
         if preco_venda is not None:
             item["preco_venda"] = round(float(preco_venda), 2)
@@ -1273,7 +1270,6 @@ async def _transferir_item_estoque(origem: str, destino: str, item_id: str, unid
         if alvo["quantidade"] == 0:
             dados[ori] = [it for it in dados[ori] if it.get("id") != item_id]
 
-        # Se já existe item idêntico (mesmo MLB ou mesmo nome) no destino, soma as unidades
         mlb_alvo = alvo.get("ml_item_id")
         nome_alvo = str(alvo.get("nome") or "").strip().lower()
         existente = None
@@ -2227,7 +2223,6 @@ async def _github_salvar_backup(conteudo: str) -> str:
         elif rb.status_code != 200:
             return f"erro {rb.status_code}"
 
-        # Grava arquivo datado na pasta backups/
         rf = await c.get(f"{base}/contents/{nome_arquivo}", headers=_gh_headers(), params={"ref": GITHUB_BACKUP_BRANCH})
         sha_arq = rf.json().get("sha") if rf.status_code == 200 else None
         corpo = {
@@ -2239,7 +2234,6 @@ async def _github_salvar_backup(conteudo: str) -> str:
             corpo["sha"] = sha_arq
         rp = await c.put(f"{base}/contents/{nome_arquivo}", headers=_gh_headers(), json=corpo)
 
-        # Mantém também estoque_data.json atualizado na branch de backup
         rf_main = await c.get(f"{base}/contents/{GITHUB_BACKUP_PATH}", headers=_gh_headers(), params={"ref": GITHUB_BACKUP_BRANCH})
         sha_main = rf_main.json().get("sha") if rf_main.status_code == 200 else None
         corpo_main = {
@@ -2251,7 +2245,6 @@ async def _github_salvar_backup(conteudo: str) -> str:
             corpo_main["sha"] = sha_main
         await c.put(f"{base}/contents/{GITHUB_BACKUP_PATH}", headers=_gh_headers(), json=corpo_main)
 
-        # Apaga arquivos em backups/ com mais de 7 dias
         rl = await c.get(f"{base}/contents/backups", headers=_gh_headers(), params={"ref": GITHUB_BACKUP_BRANCH})
         if rl.status_code == 200 and isinstance(rl.json(), list):
             limite = agora - timedelta(days=7)
@@ -2570,10 +2563,6 @@ async def estoque_mini_app():
         .linha { font-size: 13px; color: #c3d4ca; margin-bottom: 4px; }
         .lucro-ok { color: #34d399; font-weight: 700; }
         .lucro-neg { color: #fca5a5; font-weight: 700; }
-        .venda-box { display: grid; grid-template-columns: 1fr 1fr auto; gap: 6px; margin-top: 8px; }
-        .venda-box input { padding: 7px 8px; font-size: 12px; }
-        .vinculo-box { display: flex; gap: 6px; margin-top: 8px; }
-        .vinculo-box input { padding: 7px 8px; font-size: 12px; flex: 1; }
         .acoes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
         .btn-sm {
           padding: 8px 10px; border-radius: 8px;
@@ -2594,7 +2583,6 @@ async def estoque_mini_app():
         #lista-itens.modo-grade .item-header { flex-direction: column; }
         #lista-itens.modo-grade .item-thumb { width: 100%; height: auto; min-width: 0; aspect-ratio: 1 / 1; padding: 8px; }
         #lista-itens.modo-grade .item-body { width: 100%; }
-        #lista-itens.modo-grade .venda-box { display: none; }
         #lista-itens.modo-grade .item-nome { font-size: 13px; }
         .vazio { text-align: center; color: #8da397; padding: 24px 12px; font-size: 14px; }
       </style>
@@ -2763,7 +2751,15 @@ async def estoque_mini_app():
 
         function fmtBRL(v) { return "R$ " + Number(v || 0).toFixed(2).replace(".", ","); }
         function setStatus(msg) { document.getElementById("status-msg").textContent = msg || ""; }
-        function esc(t) { return String(t ?? "").replace(/[&<>"]/g, c => ({ "&": "&", "<": "<", ">": ">", '"': """ }[c])); }
+        function esc(t) {
+          const s = (t === null || t === undefined) ? "" : String(t);
+          return s.replace(/[&<>"]/g, function(c) {
+            if (c === "&") return "&";
+            if (c === "<") return "<";
+            if (c === ">") return ">";
+            return """;
+          });
+        }
 
         function toggleAddForm() {
           const card = document.getElementById("card-add");
