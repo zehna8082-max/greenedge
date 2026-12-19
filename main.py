@@ -1,16 +1,17 @@
 import asyncio
+import base64
 import io
 import json
 import os
 import re
 import time
-import base64
 import unicodedata
-import uuid
-from datetime import datetime, timedelta, timezone
 import urllib.parse
+import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
@@ -1101,8 +1102,18 @@ def _normalizar_dados_estoque(raw: dict) -> dict:
     return {"canoas": canoas, "mgo": mgo, "vendas": vendas, "avisos_site": avisos_site[-30:]}
 
 
-def _nova_venda(local: str, item: dict, unidades: int, venda, taxa, estimado: bool, quando=None,
-                taxa_site=None, taxa_envio=None, por_fora: bool = False) -> dict:
+def _nova_venda(
+    local: str,
+    item: dict,
+    unidades: int,
+    venda,
+    taxa,
+    estimado: bool,
+    quando=None,
+    taxa_site=None,
+    taxa_envio=None,
+    por_fora: bool = False,
+) -> dict:
     rec = {
         "id": f"v_{uuid.uuid4().hex[:10]}",
         "local": local,
@@ -1835,6 +1846,7 @@ AVISOS_STATE_FILE = ESTOQUE_FILE.parent / "ml_avisos_state.json"
 AVISOS_STATUS: dict = {}
 try:
     from zoneinfo import ZoneInfo
+
     TZ_AVISOS = ZoneInfo(os.getenv("AVISOS_TZ", "America/Sao_Paulo"))
 except Exception:
     TZ_AVISOS = timezone(timedelta(hours=-3))
@@ -2428,777 +2440,780 @@ async def health():
 @app.get("/", response_class=HTMLResponse)
 async def home():
     return HTMLResponse(
-        content=f"""<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>Green Edge</title></head>
-        <body style="background:#090d0b;color:#eef5f0;font-family:system-ui;display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;">
-        <div style="max-width:420px;width:100%;background:#101814;border:1px solid #1f3d2e;border-radius:16px;padding:28px;">
-        <h1 style="margin-bottom:10px;">Green Edge</h1>
-        <p style="color:#9fb3a8;margin-bottom:20px;">{TUNNEL_URL}</p>
-        <a href="/estoque" style="display:block;text-align:center;text-decoration:none;background:#10b981;color:#06120c;font-weight:700;padding:13px;border-radius:10px;">Abrir Estoque</a>
-        </div></body></html>"""
+        content=(
+            f'<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"/>'
+            f'<meta name="viewport" content="width=device-width,initial-scale=1.0"/><title>Green Edge</title></head>'
+            f'<body style="background:#090d0b;color:#eef5f0;font-family:system-ui;display:flex;align-items:center;'
+            f'justify-content:center;min-height:100vh;padding:24px;">'
+            f'<div style="max-width:420px;width:100%;background:#101814;border:1px solid #1f3d2e;border-radius:16px;padding:28px;">'
+            f'<h1 style="margin-bottom:10px;">Green Edge</h1>'
+            f'<p style="color:#9fb3a8;margin-bottom:20px;">{TUNNEL_URL}</p>'
+            f'<a href="/estoque" style="display:block;text-align:center;text-decoration:none;background:#10b981;'
+            f'color:#06120c;font-weight:700;padding:13px;border-radius:10px;">Abrir Estoque</a>'
+            f'</div></body></html>'
+        )
     )
 
 
 @app.get("/estoque", response_class=HTMLResponse)
 async def estoque_mini_app():
-    html = """
-    <!DOCTYPE html>
-    <html lang="pt-BR">
-    <head>
-      <meta charset="UTF-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-      <title>Estoque · Green Edge</title>
-      <script src="https://telegram.org/js/telegram-web-app.js"></script>
-      <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        body {
-          background: #0b110e; color: #eef5f0;
-          font-family: system-ui, -apple-system, sans-serif;
-          padding: 16px; padding-bottom: 54px;
-        }
-        #login-overlay {
-          position: fixed; inset: 0; z-index: 9999;
-          background: #090d0b; display: flex; align-items: center; justify-content: center; padding: 20px;
-        }
-        .login-card {
-          width: 100%; max-width: 340px; background: #121c17;
-          border: 1px solid rgba(52, 211, 153, 0.3); border-radius: 14px; padding: 24px;
-        }
-        .login-card h2 { font-size: 18px; margin-bottom: 6px; }
-        .login-card p { font-size: 12px; color: #9fb3a8; margin-bottom: 14px; }
-        .topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
-        h1 { font-size: 20px; }
-        .sub { font-size: 12px; color: #8da397; margin-top: 2px; }
-        .status-msg { font-size: 12px; color: #93c5fd; margin-bottom: 10px; min-height: 16px; }
-        .btn-sync-all {
-          padding: 8px 12px; border-radius: 8px;
-          border: 1px solid rgba(52, 211, 153, 0.35);
-          background: rgba(52, 211, 153, 0.14); color: #34d399;
-          font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap;
-        }
-        .aviso-box {
-          background: #172030; border: 1px solid rgba(96, 165, 250, 0.35);
-          border-radius: 12px; padding: 12px; margin-bottom: 12px; font-size: 12px;
-        }
-        .aviso-item {
-          display: flex; justify-content: space-between; align-items: center; gap: 8px;
-          padding: 6px 0; border-top: 1px solid rgba(255,255,255,0.08);
-        }
-        .aviso-item:first-child { border-top: none; }
-        .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
-        .tab {
-          padding: 10px 4px; border-radius: 10px;
-          border: 1px solid rgba(52, 211, 153, 0.25); background: #121c17;
-          color: #9fb3a8; font-weight: 700; font-size: 12px; cursor: pointer;
-        }
-        .tab.active { background: #10b981; color: #06120c; border-color: #10b981; }
-        .search-row, .sort-row { margin-bottom: 10px; }
-        .div-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-        .div-btn {
-          padding: 6px 11px; border-radius: 999px;
-          border: 1px solid rgba(255, 255, 255, 0.14); background: #121c17;
-          color: #c3d4ca; font-size: 12px; font-weight: 600; cursor: pointer;
-        }
-        .div-btn.active { background: rgba(52, 211, 153, 0.2); color: #34d399; border-color: #34d399; }
-        .card {
-          background: #121c17; border: 1px solid rgba(255, 255, 255, 0.08);
-          border-radius: 12px; padding: 14px; margin-bottom: 12px;
-        }
-        .resumo-card {
-          background: #101d16; border: 1px solid rgba(52, 211, 153, 0.25);
-          border-radius: 12px; padding: 12px; margin-bottom: 12px;
-          font-size: 12px; color: #c3d4ca; line-height: 1.5;
-        }
-        .add-toggle {
-          width: 100%; padding: 12px 14px; border-radius: 12px;
-          border: 1px solid rgba(52, 211, 153, 0.35); background: #121c17;
-          color: #34d399; font-weight: 700; font-size: 14px; cursor: pointer;
-          display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;
-        }
-        .modo-add { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
-        .modo-btn {
-          padding: 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.14);
-          background: #0b110e; color: #c3d4ca; font-size: 12px; font-weight: 700; cursor: pointer;
-        }
-        .modo-btn.active { background: #10b981; color: #06120c; border-color: #10b981; }
-        .modo-btn.roxo.active { background: #8b5cf6; color: #fff; border-color: #8b5cf6; }
-        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
-        .full { grid-column: 1 / -1; }
-        input, select {
-          width: 100%; padding: 10px; border-radius: 8px;
-          border: 1px solid rgba(255, 255, 255, 0.14);
-          background: #0b110e; color: #eef5f0; font-size: 14px;
-        }
-        .btn-add {
-          width: 100%; padding: 11px; border: none; border-radius: 8px;
-          background: #10b981; color: #06120c; font-weight: 700; font-size: 14px; cursor: pointer;
-        }
-        .item {
-          background: #121c17; border: 1px solid rgba(255, 255, 255, 0.08);
-          border-radius: 12px; padding: 13px; margin-bottom: 10px;
-        }
-        .item-header { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 8px; }
-        .item-thumb {
-          display: block; width: 72px; height: 72px; min-width: 72px; aspect-ratio: 1 / 1;
-          border-radius: 8px; object-fit: contain; padding: 4px;
-          background: #fff; border: 1px solid rgba(255, 255, 255, 0.12); flex-shrink: 0;
-        }
-        .item-body { flex: 1; min-width: 0; }
-        .item-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 6px; }
-        .item-nome { font-weight: 700; font-size: 14px; line-height: 1.35; }
-        .qtd-badge {
-          background: rgba(52, 211, 153, 0.14); color: #34d399;
-          padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap;
-        }
-        .qtd-badge.zero { background: rgba(245, 158, 11, 0.16); color: #fbbf24; }
-        .tag-div {
-          display: inline-block; font-size: 11px; font-weight: 700;
-          color: #93c5fd; background: rgba(59, 130, 246, 0.14);
-          border: 1px solid rgba(59, 130, 246, 0.28); padding: 2px 8px; border-radius: 999px; margin-bottom: 4px;
-        }
-        .tag-roxo {
-          display: inline-block; font-size: 11px; font-weight: 700;
-          color: #ddd6fe; background: rgba(139, 92, 246, 0.25);
-          border: 1px solid rgba(139, 92, 246, 0.5); padding: 2px 8px; border-radius: 999px; margin-bottom: 4px;
-        }
-        .linha { font-size: 13px; color: #c3d4ca; margin-bottom: 4px; }
-        .lucro-ok { color: #34d399; font-weight: 700; }
-        .lucro-neg { color: #fca5a5; font-weight: 700; }
-        .acoes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-        .btn-sm {
-          padding: 8px 10px; border-radius: 8px;
-          border: 1px solid rgba(255, 255, 255, 0.14);
-          background: #18251e; color: #eef5f0; font-size: 12px; font-weight: 600; cursor: pointer;
-        }
-        .acoes .btn-sm { flex: 1; min-width: 90px; }
-        .btn-roxo {
-          background: #7c3aed !important; border-color: #a78bfa !important;
-          color: #fff !important; font-weight: 700;
-        }
-        .btn-danger {
-          background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.35); color: #fca5a5;
-        }
-        #lista-itens.modo-grade { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
-        @media (min-width: 720px) { #lista-itens.modo-grade { grid-template-columns: repeat(3, 1fr); } }
-        #lista-itens.modo-grade .item { margin-bottom: 0; padding: 10px; }
-        #lista-itens.modo-grade .item-header { flex-direction: column; }
-        #lista-itens.modo-grade .item-thumb { width: 100%; height: auto; min-width: 0; aspect-ratio: 1 / 1; padding: 8px; }
-        #lista-itens.modo-grade .item-body { width: 100%; }
-        #lista-itens.modo-grade .item-nome { font-size: 13px; }
-        .vazio { text-align: center; color: #8da397; padding: 24px 12px; font-size: 14px; }
-      </style>
-    </head>
-    <body>
-      <div id="login-overlay" style="display:none;">
-        <div class="login-card">
-          <h2>Acesso ao Estoque</h2>
-          <p>Digite seu código de acesso (não precisa de senha).</p>
-          <input id="login-codigo" type="text" placeholder="Código" autocomplete="off" onkeydown="if(event.key==='Enter')fazerLogin()" />
-          <div id="login-erro" style="color:#fca5a5;font-size:12px;margin:8px 0;min-height:16px;"></div>
-          <button class="btn-add" onclick="fazerLogin()">Entrar</button>
-        </div>
+    html = """<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Estoque · Green Edge</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0b110e; color: #eef5f0;
+      font-family: system-ui, -apple-system, sans-serif;
+      padding: 16px; padding-bottom: 54px;
+    }
+    #login-overlay {
+      position: fixed; inset: 0; z-index: 9999;
+      background: #090d0b; display: flex; align-items: center; justify-content: center; padding: 20px;
+    }
+    .login-card {
+      width: 100%; max-width: 340px; background: #121c17;
+      border: 1px solid rgba(52, 211, 153, 0.3); border-radius: 14px; padding: 24px;
+    }
+    .login-card h2 { font-size: 18px; margin-bottom: 6px; }
+    .login-card p { font-size: 12px; color: #9fb3a8; margin-bottom: 14px; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+    h1 { font-size: 20px; }
+    .sub { font-size: 12px; color: #8da397; margin-top: 2px; }
+    .status-msg { font-size: 12px; color: #93c5fd; margin-bottom: 10px; min-height: 16px; }
+    .btn-sync-all {
+      padding: 8px 12px; border-radius: 8px;
+      border: 1px solid rgba(52, 211, 153, 0.35);
+      background: rgba(52, 211, 153, 0.14); color: #34d399;
+      font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap;
+    }
+    .aviso-box {
+      background: #172030; border: 1px solid rgba(96, 165, 250, 0.35);
+      border-radius: 12px; padding: 12px; margin-bottom: 12px; font-size: 12px;
+    }
+    .aviso-item {
+      display: flex; justify-content: space-between; align-items: center; gap: 8px;
+      padding: 6px 0; border-top: 1px solid rgba(255,255,255,0.08);
+    }
+    .aviso-item:first-child { border-top: none; }
+    .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
+    .tab {
+      padding: 10px 4px; border-radius: 10px;
+      border: 1px solid rgba(52, 211, 153, 0.25); background: #121c17;
+      color: #9fb3a8; font-weight: 700; font-size: 12px; cursor: pointer;
+    }
+    .tab.active { background: #10b981; color: #06120c; border-color: #10b981; }
+    .search-row, .sort-row { margin-bottom: 10px; }
+    .div-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+    .div-btn {
+      padding: 6px 11px; border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.14); background: #121c17;
+      color: #c3d4ca; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .div-btn.active { background: rgba(52, 211, 153, 0.2); color: #34d399; border-color: #34d399; }
+    .card {
+      background: #121c17; border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 12px; padding: 14px; margin-bottom: 12px;
+    }
+    .resumo-card {
+      background: #101d16; border: 1px solid rgba(52, 211, 153, 0.25);
+      border-radius: 12px; padding: 12px; margin-bottom: 12px;
+      font-size: 12px; color: #c3d4ca; line-height: 1.5;
+    }
+    .add-toggle {
+      width: 100%; padding: 12px 14px; border-radius: 12px;
+      border: 1px solid rgba(52, 211, 153, 0.35); background: #121c17;
+      color: #34d399; font-weight: 700; font-size: 14px; cursor: pointer;
+      display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;
+    }
+    .modo-add { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 10px; }
+    .modo-btn {
+      padding: 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.14);
+      background: #0b110e; color: #c3d4ca; font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    .modo-btn.active { background: #10b981; color: #06120c; border-color: #10b981; }
+    .modo-btn.roxo.active { background: #8b5cf6; color: #fff; border-color: #8b5cf6; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+    .full { grid-column: 1 / -1; }
+    input, select {
+      width: 100%; padding: 10px; border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: #0b110e; color: #eef5f0; font-size: 14px;
+    }
+    .btn-add {
+      width: 100%; padding: 11px; border: none; border-radius: 8px;
+      background: #10b981; color: #06120c; font-weight: 700; font-size: 14px; cursor: pointer;
+    }
+    .item {
+      background: #121c17; border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 12px; padding: 13px; margin-bottom: 10px;
+    }
+    .item-header { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 8px; }
+    .item-thumb {
+      display: block; width: 72px; height: 72px; min-width: 72px; aspect-ratio: 1 / 1;
+      border-radius: 8px; object-fit: contain; padding: 4px;
+      background: #fff; border: 1px solid rgba(255, 255, 255, 0.12); flex-shrink: 0;
+    }
+    .item-body { flex: 1; min-width: 0; }
+    .item-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 6px; }
+    .item-nome { font-weight: 700; font-size: 14px; line-height: 1.35; }
+    .qtd-badge {
+      background: rgba(52, 211, 153, 0.14); color: #34d399;
+      padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap;
+    }
+    .qtd-badge.zero { background: rgba(245, 158, 11, 0.16); color: #fbbf24; }
+    .tag-div {
+      display: inline-block; font-size: 11px; font-weight: 700;
+      color: #93c5fd; background: rgba(59, 130, 246, 0.14);
+      border: 1px solid rgba(59, 130, 246, 0.28); padding: 2px 8px; border-radius: 999px; margin-bottom: 4px;
+    }
+    .tag-roxo {
+      display: inline-block; font-size: 11px; font-weight: 700;
+      color: #ddd6fe; background: rgba(139, 92, 246, 0.25);
+      border: 1px solid rgba(139, 92, 246, 0.5); padding: 2px 8px; border-radius: 999px; margin-bottom: 4px;
+    }
+    .linha { font-size: 13px; color: #c3d4ca; margin-bottom: 4px; }
+    .lucro-ok { color: #34d399; font-weight: 700; }
+    .lucro-neg { color: #fca5a5; font-weight: 700; }
+    .acoes { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .btn-sm {
+      padding: 8px 10px; border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: #18251e; color: #eef5f0; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .acoes .btn-sm { flex: 1; min-width: 90px; }
+    .btn-roxo {
+      background: #7c3aed !important; border-color: #a78bfa !important;
+      color: #fff !important; font-weight: 700;
+    }
+    .btn-danger {
+      background: rgba(239, 68, 68, 0.14); border-color: rgba(239, 68, 68, 0.35); color: #fca5a5;
+    }
+    #lista-itens.modo-grade { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    @media (min-width: 720px) { #lista-itens.modo-grade { grid-template-columns: repeat(3, 1fr); } }
+    #lista-itens.modo-grade .item { margin-bottom: 0; padding: 10px; }
+    #lista-itens.modo-grade .item-header { flex-direction: column; }
+    #lista-itens.modo-grade .item-thumb { width: 100%; height: auto; min-width: 0; aspect-ratio: 1 / 1; padding: 8px; }
+    #lista-itens.modo-grade .item-body { width: 100%; }
+    #lista-itens.modo-grade .item-nome { font-size: 13px; }
+    .vazio { text-align: center; color: #8da397; padding: 24px 12px; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <div id="login-overlay" style="display:none;">
+    <div class="login-card">
+      <h2>Acesso ao Estoque</h2>
+      <p>Digite seu código de acesso (não precisa de senha).</p>
+      <input id="login-codigo" type="text" placeholder="Código" autocomplete="off" onkeydown="if(event.key==='Enter')fazerLogin()" />
+      <div id="login-erro" style="color:#fca5a5;font-size:12px;margin:8px 0;min-height:16px;"></div>
+      <button class="btn-add" onclick="fazerLogin()">Entrar</button>
+    </div>
+  </div>
+
+  <div id="app-root" style="display:none;">
+    <div class="topbar">
+      <div>
+        <h1>Estoque</h1>
+        <div class="sub" id="resumo-topo">Carregando...</div>
       </div>
+      <button class="btn-sync-all" id="btn-github" onclick="salvarNoGithub()">Salvar</button>
+    </div>
+    <div class="status-msg" id="status-msg"></div>
+    <div id="avisos-ml-box"></div>
+    <div class="resumo-card" id="lucro-total" style="display:none;"></div>
 
-      <div id="app-root" style="display:none;">
-        <div class="topbar">
-          <div>
-            <h1>Estoque</h1>
-            <div class="sub" id="resumo-topo">Carregando...</div>
-          </div>
-          <button class="btn-sync-all" id="btn-github" onclick="salvarNoGithub()">Salvar</button>
+    <div class="tabs">
+      <button class="tab active" id="tab-canoas" onclick="selecionarGuia('canoas')">Canoas</button>
+      <button class="tab" id="tab-mgo" onclick="selecionarGuia('mgo')">Montenegro</button>
+      <button class="tab" id="tab-vendidos" onclick="selecionarGuia('vendidos')">Vendidos</button>
+      <button class="tab" id="tab-envios" onclick="selecionarGuia('envios')">Envios</button>
+    </div>
+
+    <div class="search-row">
+      <input id="busca-nome" type="text" placeholder="Buscar produto pelo nome..." oninput="render()" />
+    </div>
+
+    <div class="div-bar" id="div-bar"></div>
+
+    <div class="sort-row" style="display:flex; gap:8px;">
+      <button class="btn-sm" id="btn-visao" onclick="alternarVisao()" style="white-space:nowrap;">▦ Quadrinhos</button>
+      <select id="ordenacao" onchange="render()">
+        <option value="novos">Ordenar: Adições mais novas</option>
+        <option value="preco_asc">Ordenar: Preço menor → maior</option>
+        <option value="preco_desc">Ordenar: Preço maior → menor</option>
+      </select>
+    </div>
+
+    <div id="wrap-add">
+      <button class="add-toggle" onclick="toggleAddForm()">
+        <span>+ Adicionar produto</span>
+        <span id="add-arrow">▼</span>
+      </button>
+      <div class="card" id="card-add" style="display:none;">
+        <div class="modo-add">
+          <button class="modo-btn active" id="modo-ml-btn" onclick="setModoAdd('ml')">Com ML</button>
+          <button class="modo-btn roxo" id="modo-fora-btn" onclick="setModoAdd('fora')">Por fora (sem ML)</button>
         </div>
-        <div class="status-msg" id="status-msg"></div>
-        <div id="avisos-ml-box"></div>
-        <div class="resumo-card" id="lucro-total" style="display:none;"></div>
-
-        <div class="tabs">
-          <button class="tab active" id="tab-canoas" onclick="selecionarGuia('canoas')">Canoas</button>
-          <button class="tab" id="tab-mgo" onclick="selecionarGuia('mgo')">Montenegro</button>
-          <button class="tab" id="tab-vendidos" onclick="selecionarGuia('vendidos')">Vendidos</button>
-          <button class="tab" id="tab-envios" onclick="selecionarGuia('envios')">Envios</button>
-        </div>
-
-        <div class="search-row">
-          <input id="busca-nome" type="text" placeholder="Buscar produto pelo nome..." oninput="render()" />
-        </div>
-
-        <div class="div-bar" id="div-bar"></div>
-
-        <div class="sort-row" style="display:flex; gap:8px;">
-          <button class="btn-sm" id="btn-visao" onclick="alternarVisao()" style="white-space:nowrap;">▦ Quadrinhos</button>
-          <select id="ordenacao" onchange="render()">
-            <option value="novos">Ordenar: Adições mais novas</option>
-            <option value="preco_asc">Ordenar: Preço menor → maior</option>
-            <option value="preco_desc">Ordenar: Preço maior → menor</option>
-          </select>
-        </div>
-
-        <div id="wrap-add">
-          <button class="add-toggle" onclick="toggleAddForm()">
-            <span>+ Adicionar produto</span>
-            <span id="add-arrow">▼</span>
-          </button>
-          <div class="card" id="card-add" style="display:none;">
-            <div class="modo-add">
-              <button class="modo-btn active" id="modo-ml-btn" onclick="setModoAdd('ml')">Com ML</button>
-              <button class="modo-btn roxo" id="modo-fora-btn" onclick="setModoAdd('fora')">Por fora (sem ML)</button>
-            </div>
-            <div id="form-ml">
-              <div class="grid">
-                <input class="full" id="mlb-add" type="text" placeholder="Código da venda ML (opcional)" />
-                <input class="full" id="nome" type="text" placeholder="Nome do produto" />
-                <input id="qtd" type="number" min="1" step="1" value="1" placeholder="Qtd" />
-                <input id="preco" type="number" min="0" step="0.01" placeholder="Valor pago (R$)" />
-                <input class="full" id="preco-ml-manual" type="number" min="0" step="0.01" placeholder="Preço no ML (digitável se sem código)" />
-                <select id="local-select">
-                  <option value="canoas">Estoque Canoas</option>
-                  <option value="mgo">Estoque Montenegro</option>
-                </select>
-                <select id="divisao-select">
-                  <option value="tech">tech</option>
-                  <option value="cozinha">cozinha</option>
-                  <option value="ferramentas">ferramentas</option>
-                  <option value="ventiladores">ventiladores</option>
-                  <option value="sem categoria">sem categoria</option>
-                  <option value="geral">geral</option>
-                </select>
-              </div>
-            </div>
-            <div id="form-fora" style="display:none;">
-              <div class="grid">
-                <input class="full" id="fora-nome" type="text" placeholder="Nome do produto" />
-                <input id="fora-pago" type="number" min="0" step="0.01" placeholder="Valor pago (R$)" oninput="calcLucroFora()" />
-                <input id="fora-receber" type="number" min="0" step="0.01" placeholder="Valor a receber (R$)" oninput="calcLucroFora()" />
-                <div class="full linha" id="fora-lucro-preview">Lucro: <strong>R$ 0,00</strong></div>
-                <input id="fora-qtd" type="number" min="1" step="1" value="1" placeholder="Qtd" />
-                <select id="fora-local">
-                  <option value="canoas">Estoque Canoas</option>
-                  <option value="mgo">Estoque Montenegro</option>
-                </select>
-                <select class="full" id="fora-divisao">
-                  <option value="tech">tech</option>
-                  <option value="cozinha">cozinha</option>
-                  <option value="ferramentas">ferramentas</option>
-                  <option value="ventiladores">ventiladores</option>
-                  <option value="sem categoria">sem categoria</option>
-                  <option value="geral">geral</option>
-                </select>
-                <input class="full" id="fora-foto" type="file" accept="image/*" />
-              </div>
-            </div>
-            <button class="btn-add" onclick="adicionarItem()">Salvar no estoque</button>
+        <div id="form-ml">
+          <div class="grid">
+            <input class="full" id="mlb-add" type="text" placeholder="Código da venda ML (opcional)" />
+            <input class="full" id="nome" type="text" placeholder="Nome do produto" />
+            <input id="qtd" type="number" min="1" step="1" value="1" placeholder="Qtd" />
+            <input id="preco" type="number" min="0" step="0.01" placeholder="Valor pago (R$)" />
+            <input class="full" id="preco-ml-manual" type="number" min="0" step="0.01" placeholder="Preço no ML (digitável se sem código)" />
+            <select id="local-select">
+              <option value="canoas">Estoque Canoas</option>
+              <option value="mgo">Estoque Montenegro</option>
+            </select>
+            <select id="divisao-select">
+              <option value="tech">tech</option>
+              <option value="cozinha">cozinha</option>
+              <option value="ferramentas">ferramentas</option>
+              <option value="ventiladores">ventiladores</option>
+              <option value="sem categoria">sem categoria</option>
+              <option value="geral">geral</option>
+            </select>
           </div>
         </div>
-
-        <div id="lista-itens"></div>
+        <div id="form-fora" style="display:none;">
+          <div class="grid">
+            <input class="full" id="fora-nome" type="text" placeholder="Nome do produto" />
+            <input id="fora-pago" type="number" min="0" step="0.01" placeholder="Valor pago (R$)" oninput="calcLucroFora()" />
+            <input id="fora-receber" type="number" min="0" step="0.01" placeholder="Valor a receber (R$)" oninput="calcLucroFora()" />
+            <div class="full linha" id="fora-lucro-preview">Lucro: <strong>R$ 0,00</strong></div>
+            <input id="fora-qtd" type="number" min="1" step="1" value="1" placeholder="Qtd" />
+            <select id="fora-local">
+              <option value="canoas">Estoque Canoas</option>
+              <option value="mgo">Estoque Montenegro</option>
+            </select>
+            <select class="full" id="fora-divisao">
+              <option value="tech">tech</option>
+              <option value="cozinha">cozinha</option>
+              <option value="ferramentas">ferramentas</option>
+              <option value="ventiladores">ventiladores</option>
+              <option value="sem categoria">sem categoria</option>
+              <option value="geral">geral</option>
+            </select>
+            <input class="full" id="fora-foto" type="file" accept="image/*" />
+          </div>
+        </div>
+        <button class="btn-add" onclick="adicionarItem()">Salvar no estoque</button>
       </div>
+    </div>
 
-      <script>
-        let userCode = "";
-        const tgApp = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
-        const veioDoTelegram = !!(tgApp && tgApp.initData && tgApp.initData.length > 0);
-        if (tgApp) { tgApp.ready(); tgApp.expand(); }
+    <div id="lista-itens"></div>
+  </div>
 
-        function authHeaders(extra) {
-          return Object.assign({ "X-User-Code": userCode }, extra || {});
-        }
-        async function apiFetch(url, opts) {
-          const o = Object.assign({}, opts || {});
-          o.headers = authHeaders(o.headers);
-          return fetch(url, o);
-        }
+  <script>
+    let userCode = "";
+    const tgApp = (window.Telegram && window.Telegram.WebApp) ? window.Telegram.WebApp : null;
+    const veioDoTelegram = !!(tgApp && tgApp.initData && tgApp.initData.length > 0);
+    if (tgApp) { tgApp.ready(); tgApp.expand(); }
 
-        async function iniciarAcesso() {
-          if (veioDoTelegram) {
-            userCode = "telegram";
-            document.getElementById("login-overlay").style.display = "none";
-            document.getElementById("app-root").style.display = "block";
-            await carregar();
-          } else {
-            document.getElementById("login-overlay").style.display = "flex";
-            document.getElementById("app-root").style.display = "none";
+    function authHeaders(extra) {
+      return Object.assign({ "X-User-Code": userCode }, extra || {});
+    }
+    async function apiFetch(url, opts) {
+      const o = Object.assign({}, opts || {});
+      o.headers = authHeaders(o.headers);
+      return fetch(url, o);
+    }
+
+    async function iniciarAcesso() {
+      if (veioDoTelegram) {
+        userCode = "telegram";
+        document.getElementById("login-overlay").style.display = "none";
+        document.getElementById("app-root").style.display = "block";
+        await carregar();
+      } else {
+        document.getElementById("login-overlay").style.display = "flex";
+        document.getElementById("app-root").style.display = "none";
+      }
+    }
+
+    async function fazerLogin() {
+      const codigo = (document.getElementById("login-codigo").value || "").trim();
+      const erroBox = document.getElementById("login-erro");
+      erroBox.textContent = "";
+      if (!codigo) { erroBox.textContent = "Digite o código."; return; }
+      const resp = await fetch("/api/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ codigo })
+      });
+      const d = await resp.json();
+      if (!resp.ok || !d.ok) {
+        erroBox.textContent = d.error || "Código inválido.";
+        return;
+      }
+      userCode = d.codigo;
+      document.getElementById("login-overlay").style.display = "none";
+      document.getElementById("app-root").style.display = "block";
+      await carregar();
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const paramLocal = (params.get("local") || "").toLowerCase();
+    let guiaAtual = (paramLocal === "mgo" || paramLocal === "canoas") ? paramLocal : "canoas";
+    let divisaoFiltro = "ALL";
+    let modoAdd = "ml";
+    let estoqueCache = { canoas: [], mgo: [], vendas: [], avisos_site: [] };
+    let visao = "lista";
+    try { visao = localStorage.getItem("visao") || "lista"; } catch (e) {}
+
+    function fmtBRL(v) { return "R$ " + Number(v || 0).toFixed(2).replace(".", ","); }
+    function setStatus(msg) { document.getElementById("status-msg").textContent = msg || ""; }
+    function esc(t) {
+      const s = (t === null || t === undefined) ? "" : String(t);
+      return s.replace(/[&<>"]/g, function(c) {
+        if (c === "&") return "&";
+        if (c === "<") return "<";
+        if (c === ">") return ">";
+        return """;
+      });
+    }
+
+    function toggleAddForm() {
+      const card = document.getElementById("card-add");
+      const aberto = card.style.display !== "none";
+      card.style.display = aberto ? "none" : "block";
+      document.getElementById("add-arrow").textContent = aberto ? "▼" : "▲";
+    }
+    function setModoAdd(modo) {
+      modoAdd = modo;
+      document.getElementById("form-ml").style.display = modo === "ml" ? "block" : "none";
+      document.getElementById("form-fora").style.display = modo === "fora" ? "block" : "none";
+      document.getElementById("modo-ml-btn").classList.toggle("active", modo === "ml");
+      document.getElementById("modo-fora-btn").classList.toggle("active", modo === "fora");
+    }
+    function calcLucroFora() {
+      const p = parseFloat((document.getElementById("fora-pago").value || "0").replace(",", "."));
+      const r = parseFloat((document.getElementById("fora-receber").value || "0").replace(",", "."));
+      const l = (isNaN(r) ? 0 : r) - (isNaN(p) ? 0 : p);
+      document.getElementById("fora-lucro-preview").innerHTML = `Lucro: <strong class="${l >= 0 ? "lucro-ok" : "lucro-neg"}">${fmtBRL(l)}</strong>`;
+    }
+
+    function obterDivisao(item) {
+      const nome = String(item.nome || "").toLowerCase();
+      const d = String(item.divisao || item.bloco_planilha || "sem categoria").trim().toLowerCase();
+      if (nome.includes("ventilador") || d === "ventilador" || d === "ventiladores") return "ventiladores";
+      if (d === "etc" || !d) return "sem categoria";
+      return d;
+    }
+    function nomeLocal(loc) { return loc === "mgo" ? "Montenegro" : "Canoas"; }
+    function renderThumb(item) {
+      if (!item.imagem_ml) return "";
+      return `<img class="item-thumb" src="${item.imagem_ml}" alt="Produto" loading="lazy" onerror="this.style.display='none'" />`;
+    }
+
+    function renderAvisosSite() {
+      const box = document.getElementById("avisos-ml-box");
+      const avisos = estoqueCache.avisos_site || [];
+      if (!avisos.length) { box.innerHTML = ""; return; }
+      box.innerHTML = `<div class="aviso-box"><strong>🆕 Novos anúncios no catálogo do ML</strong>` +
+        avisos.slice().reverse().map(a => `
+          <div class="aviso-item">
+            <div><strong>${esc(a.titulo)}</strong> · ${fmtBRL(a.preco)} · código ${esc(a.codigo)}</div>
+            <button class="btn-sm" onclick="dispensarAviso('${esc(a.id)}')">OK</button>
+          </div>`).join("") + `</div>`;
+    }
+    async function dispensarAviso(id) {
+      await apiFetch("/api/avisos-site/dispensar", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id })
+      });
+      await carregar();
+    }
+
+    function selecionarGuia(guia) {
+      guiaAtual = guia;
+      if (guia === "canoas" || guia === "mgo") {
+        document.getElementById("local-select").value = guia;
+        document.getElementById("fora-local").value = guia;
+      }
+      ["canoas", "mgo", "vendidos", "envios"].forEach(g => {
+        document.getElementById("tab-" + g).classList.toggle("active", guia === g);
+      });
+      document.getElementById("lucro-total").style.display = guia === "vendidos" ? "block" : "none";
+      document.getElementById("wrap-add").style.display = (guia === "vendidos" || guia === "envios") ? "none" : "block";
+      renderDivisoes();
+      render();
+    }
+    function selecionarDivisao(div) { divisaoFiltro = div; renderDivisoes(); render(); }
+    function renderDivisoes() {
+      const todas = [...(estoqueCache.canoas || []), ...(estoqueCache.mgo || [])];
+      const divsSet = new Set(["tech", "cozinha", "ferramentas", "ventiladores", "sem categoria"]);
+      todas.forEach(it => { const d = obterDivisao(it); if (d) divsSet.add(d); });
+      document.getElementById("div-bar").innerHTML = ["ALL", ...divsSet].map(d => {
+        const label = d === "ALL" ? "Todas" : d;
+        return `<button class="div-btn ${divisaoFiltro === d ? "active" : ""}" onclick="selecionarDivisao('${d.replace(/'/g, "\\'")}')">${label}</button>`;
+      }).join("");
+    }
+    function ordenarLista(lista) {
+      const modo = document.getElementById("ordenacao").value;
+      const copia = [...lista];
+      if (modo === "preco_asc") copia.sort((a, b) => Number(a.preco_compra || 0) - Number(b.preco_compra || 0));
+      else if (modo === "preco_desc") copia.sort((a, b) => Number(b.preco_compra || 0) - Number(a.preco_compra || 0));
+      else copia.sort((a, b) => Number(b.vendido_em || b.criado_em || 0) - Number(a.vendido_em || a.criado_em || 0));
+      return copia;
+    }
+    function atualizarBotaoVisao() {
+      document.getElementById("btn-visao").textContent = visao === "grade" ? "☰ Lista" : "▦ Quadrinhos";
+    }
+    function alternarVisao() {
+      visao = visao === "grade" ? "lista" : "grade";
+      try { localStorage.setItem("visao", visao); } catch (e) {}
+      atualizarBotaoVisao();
+      render();
+    }
+
+    async function carregar() {
+      const res = await apiFetch("/api/estoque");
+      estoqueCache = await res.json();
+      renderAvisosSite();
+      atualizarLucroTotal();
+      renderDivisoes();
+      selecionarGuia(guiaAtual);
+    }
+
+    function calcVendas(lista) {
+      let unidades = 0, compra = 0, receita = 0, taxas = 0, lucro = 0, semPreco = 0, posTaxas = 0;
+      lista.forEach(v => {
+        const u = Number(v.unidades || 1);
+        const c = Number(v.preco_compra || 0);
+        unidades += u;
+        if (v.preco_venda === null || v.preco_venda === undefined) { semPreco += 1; return; }
+        const pv = Number(v.preco_venda), tx = v.por_fora ? 0 : Number(v.taxa || 0);
+        compra += c * u; receita += pv * u; taxas += tx * u;
+        lucro += (pv - tx - c) * u; posTaxas += (pv - tx) * u;
+      });
+      return { unidades, compra, receita, taxas, lucro, semPreco, posTaxas };
+    }
+    function atualizarLucroTotal() {
+      const r = calcVendas(estoqueCache.vendas || []);
+      document.getElementById("lucro-total").innerHTML =
+        `<div>Total recebido: <strong>${fmtBRL(r.posTaxas)}</strong></div>
+         <div>Lucro total: <strong class="${r.lucro >= 0 ? "lucro-ok" : "lucro-neg"}">${fmtBRL(r.lucro)}</strong> · ${r.unidades} un.${r.semPreco ? ` · ${r.semPreco} sem preço` : ""}</div>`;
+    }
+
+    function agruparVendas(lista) {
+      const mapa = new Map();
+      lista.forEach(v => {
+        const chaveNome = String(v.nome || "").trim().toLowerCase();
+        const chave = `${v.local || "canoas"}::${v.ml_item_id || chaveNome}::${v.por_fora ? "fora" : "ml"}`;
+        const u = Number(v.unidades || 1);
+        const c = Number(v.preco_compra || 0);
+        const pv = (v.preco_venda !== null && v.preco_venda !== undefined) ? Number(v.preco_venda) : null;
+        const tx = v.por_fora ? 0 : Number(v.taxa || 0);
+        if (!mapa.has(chave)) {
+          mapa.set(chave, {
+            chave, ids: [v.id], last_id: v.id, local: v.local, nome: v.nome,
+            imagem_ml: v.imagem_ml, divisao: v.divisao, por_fora: !!v.por_fora,
+            api_order_id: v.api_order_id, unidades: u,
+            compra_tot: c * u, venda_tot: pv !== null ? pv * u : 0,
+            taxa_tot: pv !== null ? tx * u : 0, tem_preco: pv !== null,
+            vendido_em: Number(v.vendido_em || 0),
+          });
+        } else {
+          const g = mapa.get(chave);
+          g.ids.push(v.id);
+          g.unidades += u;
+          g.compra_tot += c * u;
+          if (pv !== null) {
+            g.venda_tot += pv * u;
+            g.taxa_tot += tx * u;
+            g.tem_preco = true;
+          }
+          if (Number(v.vendido_em || 0) >= g.vendido_em) {
+            g.vendido_em = Number(v.vendido_em || 0);
+            g.last_id = v.id;
           }
         }
+      });
+      return Array.from(mapa.values()).sort((a, b) => b.vendido_em - a.vendido_em);
+    }
 
-        async function fazerLogin() {
-          const codigo = (document.getElementById("login-codigo").value || "").trim();
-          const erroBox = document.getElementById("login-erro");
-          erroBox.textContent = "";
-          if (!codigo) { erroBox.textContent = "Digite o código."; return; }
-          const resp = await fetch("/api/login", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ codigo })
-          });
-          const d = await resp.json();
-          if (!resp.ok || !d.ok) {
-            erroBox.textContent = d.error || "Código inválido.";
-            return;
-          }
-          userCode = d.codigo;
-          document.getElementById("login-overlay").style.display = "none";
-          document.getElementById("app-root").style.display = "block";
-          await carregar();
-        }
+    function fmtData(iso) {
+      if (!iso) return "—";
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return String(iso);
+      return String(iso).length <= 10 ? d.toLocaleDateString("pt-BR") : d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+    }
 
-        const params = new URLSearchParams(window.location.search);
-        const paramLocal = (params.get("local") || "").toLowerCase();
-        let guiaAtual = (paramLocal === "mgo" || paramLocal === "canoas") ? paramLocal : "canoas";
-        let divisaoFiltro = "ALL";
-        let modoAdd = "ml";
-        let estoqueCache = { canoas: [], mgo: [], vendas: [], avisos_site: [] };
-        let visao = "lista";
-        try { visao = localStorage.getItem("visao") || "lista"; } catch (e) {}
+    async function renderEnvios(forcar) {
+      const box = document.getElementById("lista-itens");
+      box.className = "";
+      box.innerHTML = '<div class="vazio">Carregando envios...</div>';
+      const r = await apiFetch("/api/envios" + (forcar ? "?forcar=1" : ""));
+      const d = await r.json();
+      if (guiaAtual !== "envios") return;
+      if (!d || !d.ok) { box.innerHTML = `<div class="vazio">${esc((d && d.error) || "erro")}</div>`; return; }
+      const lista = d.envios || [];
+      document.getElementById("resumo-topo").textContent = `Envios: ${lista.length} pendente(s)`;
+      if (!lista.length) { box.innerHTML = '<div class="vazio">Nenhum envio pendente.</div>'; return; }
+      box.innerHTML = '<button class="btn-sm" style="width:100%;margin-bottom:10px" onclick="renderEnvios(true)">Atualizar envios</button>' +
+        lista.map(e => `
+          <div class="item">
+            <div class="item-nome">${esc(e.titulo)}</div>
+            <div class="linha">Pedido #${esc(e.pedido)} · <strong>${esc(e.status)}</strong></div>
+            <div class="linha">Despachar até: <strong>${fmtData(e.limite_envio)}</strong></div>
+          </div>`).join("");
+    }
 
-        function fmtBRL(v) { return "R$ " + Number(v || 0).toFixed(2).replace(".", ","); }
-        function setStatus(msg) { document.getElementById("status-msg").textContent = msg || ""; }
-        function esc(t) {
-          const s = (t === null || t === undefined) ? "" : String(t);
-          return s.replace(/[&<>"]/g, function(c) {
-            if (c === "&") return "&";
-            if (c === "<") return "<";
-            if (c === ">") return ">";
-            return """;
-          });
-        }
+    function render() {
+      const box = document.getElementById("lista-itens");
+      if (guiaAtual === "envios") { renderEnvios(false); return; }
+      box.className = visao === "grade" ? "modo-grade" : "";
+      const busca = (document.getElementById("busca-nome").value || "").trim().toLowerCase();
 
-        function toggleAddForm() {
-          const card = document.getElementById("card-add");
-          const aberto = card.style.display !== "none";
-          card.style.display = aberto ? "none" : "block";
-          document.getElementById("add-arrow").textContent = aberto ? "▼" : "▲";
-        }
-        function setModoAdd(modo) {
-          modoAdd = modo;
-          document.getElementById("form-ml").style.display = modo === "ml" ? "block" : "none";
-          document.getElementById("form-fora").style.display = modo === "fora" ? "block" : "none";
-          document.getElementById("modo-ml-btn").classList.toggle("active", modo === "ml");
-          document.getElementById("modo-fora-btn").classList.toggle("active", modo === "fora");
-        }
-        function calcLucroFora() {
-          const p = parseFloat((document.getElementById("fora-pago").value || "0").replace(",", "."));
-          const r = parseFloat((document.getElementById("fora-receber").value || "0").replace(",", "."));
-          const l = (isNaN(r) ? 0 : r) - (isNaN(p) ? 0 : p);
-          document.getElementById("fora-lucro-preview").innerHTML = `Lucro: <strong class="${l >= 0 ? "lucro-ok" : "lucro-neg"}">${fmtBRL(l)}</strong>`;
-        }
-
-        function obterDivisao(item) {
-          const nome = String(item.nome || "").toLowerCase();
-          const d = String(item.divisao || item.bloco_planilha || "sem categoria").trim().toLowerCase();
-          if (nome.includes("ventilador") || d === "ventilador" || d === "ventiladores") return "ventiladores";
-          if (d === "etc" || !d) return "sem categoria";
-          return d;
-        }
-        function nomeLocal(loc) { return loc === "mgo" ? "Montenegro" : "Canoas"; }
-        function renderThumb(item) {
-          if (!item.imagem_ml) return "";
-          return `<img class="item-thumb" src="${item.imagem_ml}" alt="Produto" loading="lazy" onerror="this.style.display='none'" />`;
-        }
-
-        function renderAvisosSite() {
-          const box = document.getElementById("avisos-ml-box");
-          const avisos = estoqueCache.avisos_site || [];
-          if (!avisos.length) { box.innerHTML = ""; return; }
-          box.innerHTML = `<div class="aviso-box"><strong>🆕 Novos anúncios no catálogo do ML</strong>` +
-            avisos.slice().reverse().map(a => `
-              <div class="aviso-item">
-                <div><strong>${esc(a.titulo)}</strong> · ${fmtBRL(a.preco)} · código ${esc(a.codigo)}</div>
-                <button class="btn-sm" onclick="dispensarAviso('${esc(a.id)}')">OK</button>
-              </div>`).join("") + `</div>`;
-        }
-        async function dispensarAviso(id) {
-          await apiFetch("/api/avisos-site/dispensar", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ id })
-          });
-          await carregar();
-        }
-
-        function selecionarGuia(guia) {
-          guiaAtual = guia;
-          if (guia === "canoas" || guia === "mgo") {
-            document.getElementById("local-select").value = guia;
-            document.getElementById("fora-local").value = guia;
-          }
-          ["canoas", "mgo", "vendidos", "envios"].forEach(g => {
-            document.getElementById("tab-" + g).classList.toggle("active", guia === g);
-          });
-          document.getElementById("lucro-total").style.display = guia === "vendidos" ? "block" : "none";
-          document.getElementById("wrap-add").style.display = (guia === "vendidos" || guia === "envios") ? "none" : "block";
-          renderDivisoes();
-          render();
-        }
-        function selecionarDivisao(div) { divisaoFiltro = div; renderDivisoes(); render(); }
-        function renderDivisoes() {
-          const todas = [...(estoqueCache.canoas || []), ...(estoqueCache.mgo || [])];
-          const divsSet = new Set(["tech", "cozinha", "ferramentas", "ventiladores", "sem categoria"]);
-          todas.forEach(it => { const d = obterDivisao(it); if (d) divsSet.add(d); });
-          document.getElementById("div-bar").innerHTML = ["ALL", ...divsSet].map(d => {
-            const label = d === "ALL" ? "Todas" : d;
-            return `<button class="div-btn ${divisaoFiltro === d ? "active" : ""}" onclick="selecionarDivisao('${d.replace(/'/g, "\\'")}')">${label}</button>`;
-          }).join("");
-        }
-        function ordenarLista(lista) {
-          const modo = document.getElementById("ordenacao").value;
-          const copia = [...lista];
-          if (modo === "preco_asc") copia.sort((a, b) => Number(a.preco_compra || 0) - Number(b.preco_compra || 0));
-          else if (modo === "preco_desc") copia.sort((a, b) => Number(b.preco_compra || 0) - Number(a.preco_compra || 0));
-          else copia.sort((a, b) => Number(b.vendido_em || b.criado_em || 0) - Number(a.vendido_em || a.criado_em || 0));
-          return copia;
-        }
-        function atualizarBotaoVisao() {
-          document.getElementById("btn-visao").textContent = visao === "grade" ? "☰ Lista" : "▦ Quadrinhos";
-        }
-        function alternarVisao() {
-          visao = visao === "grade" ? "lista" : "grade";
-          try { localStorage.setItem("visao", visao); } catch (e) {}
-          atualizarBotaoVisao();
-          render();
-        }
-
-        async function carregar() {
-          const res = await apiFetch("/api/estoque");
-          estoqueCache = await res.json();
-          renderAvisosSite();
-          atualizarLucroTotal();
-          renderDivisoes();
-          selecionarGuia(guiaAtual);
-        }
-
-        function calcVendas(lista) {
-          let unidades = 0, compra = 0, receita = 0, taxas = 0, lucro = 0, semPreco = 0, posTaxas = 0;
-          lista.forEach(v => {
-            const u = Number(v.unidades || 1);
-            const c = Number(v.preco_compra || 0);
-            unidades += u;
-            if (v.preco_venda === null || v.preco_venda === undefined) { semPreco += 1; return; }
-            const pv = Number(v.preco_venda), tx = v.por_fora ? 0 : Number(v.taxa || 0);
-            compra += c * u; receita += pv * u; taxas += tx * u;
-            lucro += (pv - tx - c) * u; posTaxas += (pv - tx) * u;
-          });
-          return { unidades, compra, receita, taxas, lucro, semPreco, posTaxas };
-        }
-        function atualizarLucroTotal() {
-          const r = calcVendas(estoqueCache.vendas || []);
-          document.getElementById("lucro-total").innerHTML =
-            `<div>Total recebido: <strong>${fmtBRL(r.posTaxas)}</strong></div>
-             <div>Lucro total: <strong class="${r.lucro >= 0 ? "lucro-ok" : "lucro-neg"}">${fmtBRL(r.lucro)}</strong> · ${r.unidades} un.${r.semPreco ? ` · ${r.semPreco} sem preço` : ""}</div>`;
-        }
-
-        function agruparVendas(lista) {
-          const mapa = new Map();
-          lista.forEach(v => {
-            const chaveNome = String(v.nome || "").trim().toLowerCase();
-            const chave = `${v.local || "canoas"}::${v.ml_item_id || chaveNome}::${v.por_fora ? "fora" : "ml"}`;
-            const u = Number(v.unidades || 1);
-            const c = Number(v.preco_compra || 0);
-            const pv = (v.preco_venda !== null && v.preco_venda !== undefined) ? Number(v.preco_venda) : null;
-            const tx = v.por_fora ? 0 : Number(v.taxa || 0);
-            if (!mapa.has(chave)) {
-              mapa.set(chave, {
-                chave, ids: [v.id], last_id: v.id, local: v.local, nome: v.nome,
-                imagem_ml: v.imagem_ml, divisao: v.divisao, por_fora: !!v.por_fora,
-                api_order_id: v.api_order_id, unidades: u,
-                compra_tot: c * u, venda_tot: pv !== null ? pv * u : 0,
-                taxa_tot: pv !== null ? tx * u : 0, tem_preco: pv !== null,
-                vendido_em: Number(v.vendido_em || 0),
-              });
-            } else {
-              const g = mapa.get(chave);
-              g.ids.push(v.id);
-              g.unidades += u;
-              g.compra_tot += c * u;
-              if (pv !== null) {
-                g.venda_tot += pv * u;
-                g.taxa_tot += tx * u;
-                g.tem_preco = true;
-              }
-              if (Number(v.vendido_em || 0) >= g.vendido_em) {
-                g.vendido_em = Number(v.vendido_em || 0);
-                g.last_id = v.id;
-              }
-            }
-          });
-          return Array.from(mapa.values()).sort((a, b) => b.vendido_em - a.vendido_em);
-        }
-
-        function fmtData(iso) {
-          if (!iso) return "—";
-          const d = new Date(iso);
-          if (isNaN(d.getTime())) return String(iso);
-          return String(iso).length <= 10 ? d.toLocaleDateString("pt-BR") : d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
-        }
-
-        async function renderEnvios(forcar) {
-          const box = document.getElementById("lista-itens");
-          box.className = "";
-          box.innerHTML = '<div class="vazio">Carregando envios...</div>';
-          const r = await apiFetch("/api/envios" + (forcar ? "?forcar=1" : ""));
-          const d = await r.json();
-          if (guiaAtual !== "envios") return;
-          if (!d || !d.ok) { box.innerHTML = `<div class="vazio">${esc((d && d.error) || "erro")}</div>`; return; }
-          const lista = d.envios || [];
-          document.getElementById("resumo-topo").textContent = `Envios: ${lista.length} pendente(s)`;
-          if (!lista.length) { box.innerHTML = '<div class="vazio">Nenhum envio pendente.</div>'; return; }
-          box.innerHTML = '<button class="btn-sm" style="width:100%;margin-bottom:10px" onclick="renderEnvios(true)">Atualizar envios</button>' +
-            lista.map(e => `
-              <div class="item">
-                <div class="item-nome">${esc(e.titulo)}</div>
-                <div class="linha">Pedido #${esc(e.pedido)} · <strong>${esc(e.status)}</strong></div>
-                <div class="linha">Despachar até: <strong>${fmtData(e.limite_envio)}</strong></div>
-              </div>`).join("");
-        }
-
-        function render() {
-          const box = document.getElementById("lista-itens");
-          if (guiaAtual === "envios") { renderEnvios(false); return; }
-          box.className = visao === "grade" ? "modo-grade" : "";
-          const busca = (document.getElementById("busca-nome").value || "").trim().toLowerCase();
-
-          if (guiaAtual === "vendidos") {
-            const regs = (estoqueCache.vendas || []).filter(v => {
-              const condDiv = divisaoFiltro === "ALL" || obterDivisao(v) === divisaoFiltro;
-              const condBusca = !busca || String(v.nome || "").toLowerCase().includes(busca);
-              return condDiv && condBusca;
-            });
-            const grupos = agruparVendas(regs);
-            const totalUn = grupos.reduce((s, g) => s + g.unidades, 0);
-            document.getElementById("resumo-topo").textContent = `Vendidos: ${totalUn} un. (${grupos.length} grupo(s))`;
-            if (!grupos.length) { box.innerHTML = '<div class="vazio">Nenhuma venda neste filtro.</div>'; return; }
-            box.innerHTML = grupos.map(g => {
-              const lucroTot = g.tem_preco ? (g.venda_tot - g.taxa_tot - g.compra_tot) : null;
-              const cls = lucroTot === null ? "" : (lucroTot >= 0 ? "lucro-ok" : "lucro-neg");
-              const data = g.vendido_em ? new Date(g.vendido_em).toLocaleDateString("pt-BR") : "";
-              return `
-                <div class="item">
-                  <div class="item-header">
-                    ${renderThumb(g)}
-                    <div class="item-body">
-                      <div class="item-top">
-                        <div class="item-nome">${esc(g.nome)}</div>
-                        <div class="qtd-badge zero">${g.unidades} un.</div>
-                      </div>
-                      <div class="${g.por_fora ? "tag-roxo" : "tag-div"}">${g.por_fora ? "Venda local" : "ML"} · ${esc(obterDivisao(g))} · ${nomeLocal(g.local)} · ${data}</div>
-                    </div>
+      if (guiaAtual === "vendidos") {
+        const regs = (estoqueCache.vendas || []).filter(v => {
+          const condDiv = divisaoFiltro === "ALL" || obterDivisao(v) === divisaoFiltro;
+          const condBusca = !busca || String(v.nome || "").toLowerCase().includes(busca);
+          return condDiv && condBusca;
+        });
+        const grupos = agruparVendas(regs);
+        const totalUn = grupos.reduce((s, g) => s + g.unidades, 0);
+        document.getElementById("resumo-topo").textContent = `Vendidos: ${totalUn} un. (${grupos.length} grupo(s))`;
+        if (!grupos.length) { box.innerHTML = '<div class="vazio">Nenhuma venda neste filtro.</div>'; return; }
+        box.innerHTML = grupos.map(g => {
+          const lucroTot = g.tem_preco ? (g.venda_tot - g.taxa_tot - g.compra_tot) : null;
+          const cls = lucroTot === null ? "" : (lucroTot >= 0 ? "lucro-ok" : "lucro-neg");
+          const data = g.vendido_em ? new Date(g.vendido_em).toLocaleDateString("pt-BR") : "";
+          return `
+            <div class="item">
+              <div class="item-header">
+                ${renderThumb(g)}
+                <div class="item-body">
+                  <div class="item-top">
+                    <div class="item-nome">${esc(g.nome)}</div>
+                    <div class="qtd-badge zero">${g.unidades} un.</div>
                   </div>
-                  <div class="linha">Compra total: <strong>${fmtBRL(g.compra_tot)}</strong></div>
-                  <div class="linha">Venda total: <strong>${g.tem_preco ? fmtBRL(g.venda_tot) : "—"}</strong></div>
-                  ${g.por_fora ? "" : `<div class="linha">Recebido: <strong>${g.tem_preco ? fmtBRL(g.venda_tot - g.taxa_tot) : "—"}</strong></div>`}
-                  <div class="linha">Lucro: <span class="${cls}">${lucroTot !== null ? fmtBRL(lucroTot) : "—"}</span></div>
-                  <div class="acoes">
-                    <button class="btn-sm" onclick="desfazerVenda('${g.last_id}')">Desfazer última venda</button>
-                  </div>
-                </div>`;
-            }).join("");
-            return;
-          }
-
-          const baseLista = (estoqueCache[guiaAtual] || []).filter(i => Number(i.quantidade || 0) > 0);
-          const filtrados = baseLista.filter(i => {
-            const condDiv = divisaoFiltro === "ALL" || obterDivisao(i) === divisaoFiltro;
-            const condBusca = !busca || String(i.nome || "").toLowerCase().includes(busca);
-            return condDiv && condBusca;
-          });
-          const itens = ordenarLista(filtrados);
-          const totalUnidades = itens.reduce((acc, i) => acc + Number(i.quantidade || 0), 0);
-          document.getElementById("resumo-topo").textContent = `${nomeLocal(guiaAtual)}: ${itens.length} produto(s) · ${totalUnidades} un.`;
-
-          if (!itens.length) { box.innerHTML = '<div class="vazio">Nenhum produto neste filtro.</div>'; return; }
-
-          const outroLocal = guiaAtual === "canoas" ? "mgo" : "canoas";
-          const nomeOutro = nomeLocal(outroLocal);
-
-          box.innerHTML = itens.map(item => {
-            const mediaMl = (item.preco_medio_ml !== null && item.preco_medio_ml !== undefined) ? Number(item.preco_medio_ml) : null;
-            const ganhoReal = item.por_fora && item.recebo_ml != null
-              ? (Number(item.recebo_ml) - Number(item.preco_compra || 0))
-              : (item.ganho_real !== null && item.ganho_real !== undefined ? Number(item.ganho_real) : null);
-            const ganhoCls = ganhoReal === null ? "" : (ganhoReal >= 0 ? "lucro-ok" : "lucro-neg");
-            return `
-              <div class="item">
-                <div class="item-header">
-                  ${renderThumb(item)}
-                  <div class="item-body">
-                    <div class="item-top">
-                      <div class="item-nome">${esc(item.nome)}</div>
-                      <div class="qtd-badge">Qtd: ${Number(item.quantidade || 0)}</div>
-                    </div>
-                    <div class="${item.por_fora ? "tag-roxo" : "tag-div"}">${item.por_fora ? "Por fora · " : ""}${esc(obterDivisao(item))}</div>
-                  </div>
+                  <div class="${g.por_fora ? "tag-roxo" : "tag-div"}">${g.por_fora ? "Venda local" : "ML"} · ${esc(obterDivisao(g))} · ${nomeLocal(g.local)} · ${data}</div>
                 </div>
-                <div class="linha">Compra: <strong>${fmtBRL(item.preco_compra)}</strong></div>
-                ${item.por_fora ? "" : `<div class="linha">Preço no ML: <strong>${mediaMl !== null ? fmtBRL(mediaMl) : "—"}</strong></div>`}
-                <div class="linha">Você recebe: <strong>${item.recebo_ml != null ? fmtBRL(item.recebo_ml) : "—"}</strong></div>
-                <div class="linha">Lucro: <span class="${ganhoCls}">${ganhoReal !== null ? fmtBRL(ganhoReal) : "—"}</span></div>
-                <div class="acoes">
-                  <button class="btn-sm btn-roxo" onclick="vendaPorFora('${guiaAtual}', '${item.id}', '${esc(item.nome)}')">Venda local</button>
-                  <button class="btn-sm" onclick="baixarUm('${guiaAtual}', '${item.id}')">-1 (venda)</button>
-                  <button class="btn-sm" onclick="reporUm('${guiaAtual}', '${item.id}')">+1 estoque</button>
+              </div>
+              <div class="linha">Compra total: <strong>${fmtBRL(g.compra_tot)}</strong></div>
+              <div class="linha">Venda total: <strong>${g.tem_preco ? fmtBRL(g.venda_tot) : "—"}</strong></div>
+              ${g.por_fora ? "" : `<div class="linha">Recebido: <strong>${g.tem_preco ? fmtBRL(g.venda_tot - g.taxa_tot) : "—"}</strong></div>`}
+              <div class="linha">Lucro: <span class="${cls}">${lucroTot !== null ? fmtBRL(lucroTot) : "—"}</span></div>
+              <div class="acoes">
+                <button class="btn-sm" onclick="desfazerVenda('${g.last_id}')">Desfazer última venda</button>
+              </div>
+            </div>`;
+        }).join("");
+        return;
+      }
+
+      const baseLista = (estoqueCache[guiaAtual] || []).filter(i => Number(i.quantidade || 0) > 0);
+      const filtrados = baseLista.filter(i => {
+        const condDiv = divisaoFiltro === "ALL" || obterDivisao(i) === divisaoFiltro;
+        const condBusca = !busca || String(i.nome || "").toLowerCase().includes(busca);
+        return condDiv && condBusca;
+      });
+      const itens = ordenarLista(filtrados);
+      const totalUnidades = itens.reduce((acc, i) => acc + Number(i.quantidade || 0), 0);
+      document.getElementById("resumo-topo").textContent = `${nomeLocal(guiaAtual)}: ${itens.length} produto(s) · ${totalUnidades} un.`;
+
+      if (!itens.length) { box.innerHTML = '<div class="vazio">Nenhum produto neste filtro.</div>'; return; }
+
+      const outroLocal = guiaAtual === "canoas" ? "mgo" : "canoas";
+      const nomeOutro = nomeLocal(outroLocal);
+
+      box.innerHTML = itens.map(item => {
+        const mediaMl = (item.preco_medio_ml !== null && item.preco_medio_ml !== undefined) ? Number(item.preco_medio_ml) : null;
+        const ganhoReal = item.por_fora && item.recebo_ml != null
+          ? (Number(item.recebo_ml) - Number(item.preco_compra || 0))
+          : (item.ganho_real !== null && item.ganho_real !== undefined ? Number(item.ganho_real) : null);
+        const ganhoCls = ganhoReal === null ? "" : (ganhoReal >= 0 ? "lucro-ok" : "lucro-neg");
+        return `
+          <div class="item">
+            <div class="item-header">
+              ${renderThumb(item)}
+              <div class="item-body">
+                <div class="item-top">
+                  <div class="item-nome">${esc(item.nome)}</div>
+                  <div class="qtd-badge">Qtd: ${Number(item.quantidade || 0)}</div>
                 </div>
-                <div class="acoes">
-                  <button class="btn-sm" onclick="transferir('${guiaAtual}', '${outroLocal}', '${item.id}')">Mover → ${nomeOutro}</button>
-                  <button class="btn-sm btn-danger" onclick="removerUmaUn('${guiaAtual}', '${item.id}')">-1 un. (sem venda)</button>
-                  <button class="btn-sm btn-danger" onclick="removerItem('${guiaAtual}', '${item.id}')">Remover tudo</button>
-                </div>
-              </div>`;
-          }).join("");
-        }
+                <div class="${item.por_fora ? "tag-roxo" : "tag-div"}">${item.por_fora ? "Por fora · " : ""}${esc(obterDivisao(item))}</div>
+              </div>
+            </div>
+            <div class="linha">Compra: <strong>${fmtBRL(item.preco_compra)}</strong></div>
+            ${item.por_fora ? "" : `<div class="linha">Preço no ML: <strong>${mediaMl !== null ? fmtBRL(mediaMl) : "—"}</strong></div>`}
+            <div class="linha">Você recebe: <strong>${item.recebo_ml != null ? fmtBRL(item.recebo_ml) : "—"}</strong></div>
+            <div class="linha">Lucro: <span class="${ganhoCls}">${ganhoReal !== null ? fmtBRL(ganhoReal) : "—"}</span></div>
+            <div class="acoes">
+              <button class="btn-sm btn-roxo" onclick="vendaPorFora('${guiaAtual}', '${item.id}', '${esc(item.nome)}')">Venda local</button>
+              <button class="btn-sm" onclick="baixarUm('${guiaAtual}', '${item.id}')">-1 (venda)</button>
+              <button class="btn-sm" onclick="reporUm('${guiaAtual}', '${item.id}')">+1 estoque</button>
+            </div>
+            <div class="acoes">
+              <button class="btn-sm" onclick="transferir('${guiaAtual}', '${outroLocal}', '${item.id}')">Mover → ${nomeOutro}</button>
+              <button class="btn-sm btn-danger" onclick="removerUmaUn('${guiaAtual}', '${item.id}')">-1 un. (sem venda)</button>
+              <button class="btn-sm btn-danger" onclick="removerItem('${guiaAtual}', '${item.id}')">Remover tudo</button>
+            </div>
+          </div>`;
+      }).join("");
+    }
 
-        async function vendaPorFora(loc, itemId, nome) {
-          const bruto = prompt(`Venda local (sem ML) — ${nome}\nPor quanto foi vendido? (R$)`);
-          if (bruto === null) return;
-          const val = parseFloat(bruto.trim().replace(",", "."));
-          if (isNaN(val) || val < 0) { setStatus("Valor inválido."); return; }
-          await apiFetch("/api/estoque/baixar-venda", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ local: loc, item_id: itemId, unidades: 1, preco_venda: val, taxa: 0, por_fora: true })
-          });
-          setStatus(`Venda local registrada (${fmtBRL(val)}).`);
-          await carregar();
-        }
+    async function vendaPorFora(loc, itemId, nome) {
+      const bruto = prompt(`Venda local (sem ML) — ${nome}\nPor quanto foi vendido? (R$)`);
+      if (bruto === null) return;
+      const val = parseFloat(bruto.trim().replace(",", "."));
+      if (isNaN(val) || val < 0) { setStatus("Valor inválido."); return; }
+      await apiFetch("/api/estoque/baixar-venda", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ local: loc, item_id: itemId, unidades: 1, preco_venda: val, taxa: 0, por_fora: true })
+      });
+      setStatus(`Venda local registrada (${fmtBRL(val)}).`);
+      await carregar();
+    }
 
-        async function transferir(ori, dst, itemId) {
-          const bruto = prompt(`Mover quantas unidades para ${nomeLocal(dst)}?`, "1");
-          if (bruto === null) return;
-          const u = parseInt(bruto, 10);
-          if (isNaN(u) || u < 1) return;
-          const resp = await apiFetch("/api/estoque/transferir", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ origem: ori, destino: dst, item_id: itemId, unidades: u })
-          });
-          const d = await resp.json();
-          setStatus(d.ok ? `Movido ${d.movidas} un. para ${nomeLocal(dst)}.` : (d.erro || "Erro ao mover."));
-          await carregar();
-        }
+    async function transferir(ori, dst, itemId) {
+      const bruto = prompt(`Mover quantas unidades para ${nomeLocal(dst)}?`, "1");
+      if (bruto === null) return;
+      const u = parseInt(bruto, 10);
+      if (isNaN(u) || u < 1) return;
+      const resp = await apiFetch("/api/estoque/transferir", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ origem: ori, destino: dst, item_id: itemId, unidades: u })
+      });
+      const d = await resp.json();
+      setStatus(d.ok ? `Movido ${d.movidas} un. para ${nomeLocal(dst)}.` : (d.erro || "Erro ao mover."));
+      await carregar();
+    }
 
-        async function removerUmaUn(loc, itemId) {
-          if (!confirm("Remover 1 unidade SEM contar como venda?")) return;
-          await apiFetch("/api/estoque/remover-unidade", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ local: loc, item_id: itemId, unidades: 1 })
-          });
-          await carregar();
-        }
+    async function removerUmaUn(loc, itemId) {
+      if (!confirm("Remover 1 unidade SEM contar como venda?")) return;
+      await apiFetch("/api/estoque/remover-unidade", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ local: loc, item_id: itemId, unidades: 1 })
+      });
+      await carregar();
+    }
 
-        async function removerItem(loc, itemId) {
-          if (!confirm("Remover o item inteiro SEM contar venda?")) return;
-          await apiFetch("/api/estoque/remover", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ local: loc, item_id: itemId })
-          });
-          await carregar();
-        }
+    async function removerItem(loc, itemId) {
+      if (!confirm("Remover o item inteiro SEM contar venda?")) return;
+      await apiFetch("/api/estoque/remover", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ local: loc, item_id: itemId })
+      });
+      await carregar();
+    }
 
-        async function desfazerVenda(vid) {
-          if (!confirm("Desfazer esta venda? As unidades voltam para o estoque.")) return;
-          await apiFetch("/api/vendas/desfazer", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ venda_id: vid })
-          });
-          await carregar();
-        }
+    async function desfazerVenda(vid) {
+      if (!confirm("Desfazer esta venda? As unidades voltam para o estoque.")) return;
+      await apiFetch("/api/vendas/desfazer", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ venda_id: vid })
+      });
+      await carregar();
+    }
 
-        async function salvarNoGithub() {
-          if (!confirm("Salvar o estoque atual?")) return;
-          const btn = document.getElementById("btn-github");
-          btn.disabled = true; btn.textContent = "Salvando...";
-          try {
-            const resp = await apiFetch("/api/github/salvar-estoque", { method: "POST" });
-            const d = await resp.json();
-            setStatus(resp.ok && d.ok ? `Salvo: ${d.arquivo}` : "Não salvou: " + (d.error || "erro"));
-          } finally {
-            btn.disabled = false; btn.textContent = "Salvar";
-          }
-        }
+    async function salvarNoGithub() {
+      if (!confirm("Salvar o estoque atual?")) return;
+      const btn = document.getElementById("btn-github");
+      btn.disabled = true; btn.textContent = "Salvando...";
+      try {
+        const resp = await apiFetch("/api/github/salvar-estoque", { method: "POST" });
+        const d = await resp.json();
+        setStatus(resp.ok && d.ok ? `Salvo: ${d.arquivo}` : "Não salvou: " + (d.error || "erro"));
+      } finally {
+        btn.disabled = false; btn.textContent = "Salvar";
+      }
+    }
 
-        function lerArquivoDataUrl(file) {
-          return new Promise(resolve => {
-            if (!file) { resolve(null); return; }
-            const r = new FileReader();
-            r.onload = () => resolve(r.result);
-            r.onerror = () => resolve(null);
-            r.readAsDataURL(file);
-          });
-        }
+    function lerArquivoDataUrl(file) {
+      return new Promise(resolve => {
+        if (!file) { resolve(null); return; }
+        const r = new FileReader();
+        r.onload = () => resolve(r.result);
+        r.onerror = () => resolve(null);
+        r.readAsDataURL(file);
+      });
+    }
 
-        async function adicionarItem() {
-          if (modoAdd === "fora") {
-            const nome = document.getElementById("fora-nome").value.trim();
-            const pago = parseFloat((document.getElementById("fora-pago").value || "0").replace(",", "."));
-            const rec = parseFloat((document.getElementById("fora-receber").value || "0").replace(",", "."));
-            const qtd = parseInt(document.getElementById("fora-qtd").value || "1", 10);
-            const local = document.getElementById("fora-local").value;
-            const divisao = document.getElementById("fora-divisao").value;
-            const fotoFile = document.getElementById("fora-foto").files[0];
-            if (!nome || isNaN(pago)) { setStatus("Informe nome e valor pago."); return; }
-            const imagem_ml = await lerArquivoDataUrl(fotoFile);
-            await apiFetch("/api/estoque", {
-              method: "POST", headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                local, nome, quantidade: isNaN(qtd) ? 1 : qtd, preco_compra: pago,
-                recebo_ml: isNaN(rec) ? null : rec, divisao, imagem_ml, por_fora: true
-              })
-            });
-            document.getElementById("fora-nome").value = "";
-            document.getElementById("fora-pago").value = "";
-            document.getElementById("fora-receber").value = "";
-            document.getElementById("fora-foto").value = "";
-            calcLucroFora();
-            guiaAtual = local;
-            await carregar();
-            return;
-          }
+    async function adicionarItem() {
+      if (modoAdd === "fora") {
+        const nome = document.getElementById("fora-nome").value.trim();
+        const pago = parseFloat((document.getElementById("fora-pago").value || "0").replace(",", "."));
+        const rec = parseFloat((document.getElementById("fora-receber").value || "0").replace(",", "."));
+        const qtd = parseInt(document.getElementById("fora-qtd").value || "1", 10);
+        const local = document.getElementById("fora-local").value;
+        const divisao = document.getElementById("fora-divisao").value;
+        const fotoFile = document.getElementById("fora-foto").files[0];
+        if (!nome || isNaN(pago)) { setStatus("Informe nome e valor pago."); return; }
+        const imagem_ml = await lerArquivoDataUrl(fotoFile);
+        await apiFetch("/api/estoque", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            local, nome, quantidade: isNaN(qtd) ? 1 : qtd, preco_compra: pago,
+            recebo_ml: isNaN(rec) ? null : rec, divisao, imagem_ml, por_fora: true
+          })
+        });
+        document.getElementById("fora-nome").value = "";
+        document.getElementById("fora-pago").value = "";
+        document.getElementById("fora-receber").value = "";
+        document.getElementById("fora-foto").value = "";
+        calcLucroFora();
+        guiaAtual = local;
+        await carregar();
+        return;
+      }
 
-          const nome = document.getElementById("nome").value.trim();
-          const quantidade = parseInt(document.getElementById("qtd").value || "1", 10);
-          const preco_compra = parseFloat((document.getElementById("preco").value || "0").replace(",", "."));
-          const preco_ml_raw = document.getElementById("preco-ml-manual").value.trim().replace(",", ".");
-          const local = document.getElementById("local-select").value;
-          const divisao = document.getElementById("divisao-select").value;
-          const ml_item_id = document.getElementById("mlb-add").value.trim() || null;
+      const nome = document.getElementById("nome").value.trim();
+      const quantidade = parseInt(document.getElementById("qtd").value || "1", 10);
+      const preco_compra = parseFloat((document.getElementById("preco").value || "0").replace(",", "."));
+      const preco_ml_raw = document.getElementById("preco-ml-manual").value.trim().replace(",", ".");
+      const local = document.getElementById("local-select").value;
+      const divisao = document.getElementById("divisao-select").value;
+      const ml_item_id = document.getElementById("mlb-add").value.trim() || null;
 
-          if ((!nome && !ml_item_id) || isNaN(preco_compra)) {
-            setStatus("Informe código da venda (ou nome) e valor pago."); return;
-          }
-          const resp = await apiFetch("/api/estoque", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              local, nome, quantidade: isNaN(quantidade) ? 1 : quantidade,
-              preco_compra, divisao, ml_item_id,
-              preco_medio_ml: preco_ml_raw !== "" && !isNaN(parseFloat(preco_ml_raw)) ? parseFloat(preco_ml_raw) : null
-            })
-          });
-          const data = await resp.json();
-          if (!data || !data.ok) { setStatus((data && data.error) || "Erro ao salvar."); return; }
-          document.getElementById("nome").value = "";
-          document.getElementById("preco").value = "";
-          document.getElementById("preco-ml-manual").value = "";
-          document.getElementById("qtd").value = "1";
-          document.getElementById("mlb-add").value = "";
-          guiaAtual = local;
-          await carregar();
-        }
+      if ((!nome && !ml_item_id) || isNaN(preco_compra)) {
+        setStatus("Informe código da venda (ou nome) e valor pago."); return;
+      }
+      const resp = await apiFetch("/api/estoque", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          local, nome, quantidade: isNaN(quantidade) ? 1 : quantidade,
+          preco_compra, divisao, ml_item_id,
+          preco_medio_ml: preco_ml_raw !== "" && !isNaN(parseFloat(preco_ml_raw)) ? parseFloat(preco_ml_raw) : null
+        })
+      });
+      const data = await resp.json();
+      if (!data || !data.ok) { setStatus((data && data.error) || "Erro ao salvar."); return; }
+      document.getElementById("nome").value = "";
+      document.getElementById("preco").value = "";
+      document.getElementById("preco-ml-manual").value = "";
+      document.getElementById("qtd").value = "1";
+      document.getElementById("mlb-add").value = "";
+      guiaAtual = local;
+      await carregar();
+    }
 
-        async function baixarUm(loc, itemId) {
-          await apiFetch("/api/estoque/baixar-venda", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ local: loc, item_id: itemId, unidades: 1 })
-          });
-          await carregar();
-        }
-        async function reporUm(loc, itemId) {
-          await apiFetch("/api/estoque/repor", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ local: loc, item_id: itemId, unidades: 1 })
-          });
-          await carregar();
-        }
+    async function baixarUm(loc, itemId) {
+      await apiFetch("/api/estoque/baixar-venda", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ local: loc, item_id: itemId, unidades: 1 })
+      });
+      await carregar();
+    }
+    async function reporUm(loc, itemId) {
+      await apiFetch("/api/estoque/repor", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ local: loc, item_id: itemId, unidades: 1 })
+      });
+      await carregar();
+    }
 
-        atualizarBotaoVisao();
-        iniciarAcesso();
-      </script>
-    </body>
-    </html>
-    """
+    atualizarBotaoVisao();
+    iniciarAcesso();
+  </script>
+</body>
+</html>"""
     return HTMLResponse(content=html)
 
 
@@ -3544,6 +3559,7 @@ async def oauth_callback(request: Request, code: str | None = None, state: str |
 
 
 @app.post("/webhook")
+@app.post("/callback/webhook")
 async def ml_webhook(request: Request):
     payload = await request.json()
     EVENTS.append(payload)
