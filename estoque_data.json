@@ -1953,6 +1953,28 @@
       "ml_validado_v2": true,
       "recebo_ml": 312.74,
       "recebo_origem": "api"
+    },
+    {
+      "id": "canoas_1797708778953_96",
+      "nome": "Lixadeira Profissional Wap Wf Lc01 Fw010100 127v Cinza",
+      "quantidade": 1,
+      "preco_compra": 102.0,
+      "preco_venda": null,
+      "taxa": null,
+      "preco_final": null,
+      "lucro": null,
+      "divisao": "ferramentas",
+      "bloco_planilha": "ferramentas",
+      "criado_em": 1797708778953,
+      "vendido_em": null,
+      "preco_medio_ml": 200.0,
+      "ganho_estimado_venda": 54.0,
+      "imagem_ml": "https://http2.mlstatic.com/D_866518-MLA99482231544_112025-O.jpg",
+      "ml_item_id": "MLB8198119978",
+      "ml_vinculo_manual": true,
+      "ml_validado_v2": true,
+      "recebo_ml": 148.75,
+      "recebo_origem": "api"
     }
   ],
   "mgo": [
@@ -2876,5 +2898,5 @@
     }
   ],
   "ml_vendas_desde": 1797708035971,
-  "atualizado_em": 1797708035972
+  "atualizado_em": 1797708778955
 }
