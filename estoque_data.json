@@ -1140,7 +1140,7 @@
     {
       "id": "canoas_1797648399501_73",
       "nome": "Impressora Epson Ecotank L1250 Tanque De Tinta Colorida Cor Preto 127/220v",
-      "quantidade": 1,
+      "quantidade": 0,
       "preco_compra": 675.0,
       "preco_venda": null,
       "taxa": null,
@@ -1149,7 +1149,7 @@
       "divisao": "tech",
       "bloco_planilha": "tech",
       "criado_em": 1797648399501,
-      "vendido_em": null,
+      "vendido_em": 1797656550046,
       "preco_medio_ml": 1050.0,
       "ganho_estimado_venda": 229.0,
       "imagem_ml": "https://http2.mlstatic.com/D_706130-MLA99934869245_112025-O.jpg",
@@ -2803,6 +2803,21 @@
       "taxa": 29.8,
       "estimado": true,
       "vendido_em": 1797653254830
+    },
+    {
+      "id": "v_fb3fcad740",
+      "local": "canoas",
+      "item_id": "canoas_1797648399501_73",
+      "nome": "Impressora Epson Ecotank L1250 Tanque De Tinta Colorida Cor Preto 127/220v",
+      "imagem_ml": "https://http2.mlstatic.com/D_706130-MLA99934869245_112025-O.jpg",
+      "ml_item_id": "MLB8181196180",
+      "divisao": "tech",
+      "unidades": 1,
+      "preco_compra": 675.0,
+      "preco_venda": 1050.0,
+      "taxa": 164.85,
+      "estimado": true,
+      "vendido_em": 1797656550046
     }
   ]
 }
