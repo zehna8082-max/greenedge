@@ -553,6 +553,86 @@ async def _obter_user_id_ml() -> str | None:
     return None
 
 
+async def _get_com_retry(url: str, params: dict | None = None, tentativas: int = 4) -> tuple[int, dict | list]:
+    """GET no ML que espera e tenta de novo quando o ML limita (429) ou dá erro temporário (5xx)."""
+    st, corpo = 0, {}
+    for t in range(tentativas):
+        st, corpo = await _ml_get_json(url, params=params)
+        if st not in (429, 500, 502, 503, 504):
+            return st, corpo
+        await asyncio.sleep(1.2 * (t + 1))
+    return st, corpo
+
+
+async def _buscar_anuncios_ml(user_id: str, statuses: tuple = ("active",)) -> tuple[list[dict], dict]:
+    """Busca TODOS os anúncios do vendedor nos status pedidos. Devolve (anúncios, resumo por status).
+    resumo[status] = {"total_ml": quanto o ML diz que existe, "ids": quantos ids vieram, "lidos": quantos viraram anúncio}."""
+    anuncios: list[dict] = []
+    resumo: dict = {}
+    vistos: set[str] = set()
+    for status in statuses:
+        ids: list[str] = []
+        total_ml = 0
+        offset = 0
+        limit = 50
+        for _ in range(40):  # até 2000 anúncios por status
+            st_ids, ids_data = await _get_com_retry(
+                f"https://api.mercadolibre.com/users/{user_id}/items/search",
+                params={"status": status, "limit": limit, "offset": offset},
+            )
+            if st_ids != 200 or not isinstance(ids_data, dict):
+                resumo.setdefault(status, {})["erro_busca"] = st_ids
+                break
+            resultados = ids_data.get("results") or []
+            total_ml = int((ids_data.get("paging") or {}).get("total") or total_ml or 0)
+            if not isinstance(resultados, list) or not resultados:
+                break
+            for x in resultados:
+                if x and str(x) not in ids:
+                    ids.append(str(x))
+            offset += len(resultados)  # avança pelo que veio de fato (página pode vir menor que o limite)
+            if offset >= total_ml:
+                break
+            await asyncio.sleep(0.25)
+
+        lidos = 0
+        falhas: list[str] = []
+        for i in range(0, len(ids), 20):
+            lote = ids[i : i + 20]
+            st_m, multi = await _get_com_retry("https://api.mercadolibre.com/items", params={"ids": ",".join(lote)})
+            resolvidos: set[str] = set()
+            if st_m == 200 and isinstance(multi, list):
+                for entrada in multi:
+                    if not isinstance(entrada, dict):
+                        continue
+                    body = entrada.get("body")
+                    if int(entrada.get("code") or 200) == 200 and isinstance(body, dict) and body.get("id"):
+                        resolvidos.add(str(body["id"]))
+                        if str(body["id"]) not in vistos:
+                            vistos.add(str(body["id"]))
+                            anuncios.append(body)
+                            lidos += 1
+            # o que o multiget não devolveu (limite do ML, erro temporário) é buscado um a um
+            for item_id in lote:
+                if item_id in resolvidos:
+                    continue
+                st_i, it = await _get_com_retry(f"https://api.mercadolibre.com/items/{item_id}")
+                if st_i == 200 and isinstance(it, dict) and it.get("id"):
+                    if str(it["id"]) not in vistos:
+                        vistos.add(str(it["id"]))
+                        anuncios.append(it)
+                        lidos += 1
+                else:
+                    falhas.append(f"{item_id}:{st_i}")
+                await asyncio.sleep(0.15)
+            await asyncio.sleep(0.25)
+        r = resumo.setdefault(status, {})
+        r.update({"total_ml": total_ml, "ids": len(ids), "lidos": lidos})
+        if falhas:
+            r["falhas"] = falhas[:10]
+    return anuncios, resumo
+
+
 async def _carregar_catalogo_ativo_ml(forcar_atualizar: bool = False) -> list[dict]:
     user_id = await _obter_user_id_ml()
     if not user_id:
@@ -568,59 +648,8 @@ async def _carregar_catalogo_ativo_ml(forcar_atualizar: bool = False) -> list[di
         ):
             return list(CATALOGO_ML_CACHE["itens"])
 
-    todos_ids: list[str] = []
-    offset = 0
-    limit = 50
-    max_paginas = 10
-
-    for _ in range(max_paginas):
-        st_ids, ids_data = await _ml_get_json(
-            f"https://api.mercadolibre.com/users/{user_id}/items/search",
-            params={"status": "active", "limit": limit, "offset": offset},
-        )
-        if st_ids != 200 or not isinstance(ids_data, dict):
-            break
-        resultados = ids_data.get("results") or []
-        if not isinstance(resultados, list) or not resultados:
-            break
-        for x in resultados:
-            if x and str(x) not in todos_ids:
-                todos_ids.append(str(x))
-        paging = ids_data.get("paging") or {}
-        total = int(paging.get("total") or 0)
-        offset += limit
-        if offset >= total or len(resultados) < limit:
-            break
-        await asyncio.sleep(0.25)
-
-    anuncios: list[dict] = []
-    por_id: dict[str, dict] = {}
-    tamanho_lote = 20
-
-    for i in range(0, len(todos_ids), tamanho_lote):
-        lote = todos_ids[i : i + tamanho_lote]
-        st_multi, multi_data = await _ml_get_json(
-            "https://api.mercadolibre.com/items",
-            params={"ids": ",".join(lote)},
-        )
-        if st_multi == 200 and isinstance(multi_data, list):
-            for entrada in multi_data:
-                if not isinstance(entrada, dict):
-                    continue
-                if int(entrada.get("code") or 200) != 200:
-                    continue
-                body = entrada.get("body")
-                if isinstance(body, dict) and body.get("id"):
-                    anuncios.append(body)
-                    por_id[str(body["id"])] = body
-        else:
-            for item_id in lote:
-                st_item, item_data = await _ml_get_json(f"https://api.mercadolibre.com/items/{item_id}")
-                if st_item == 200 and isinstance(item_data, dict):
-                    anuncios.append(item_data)
-                    por_id[str(item_data["id"])] = item_data
-                await asyncio.sleep(0.15)
-        await asyncio.sleep(0.25)
+    anuncios, _resumo = await _buscar_anuncios_ml(user_id, ("active",))
+    por_id: dict[str, dict] = {str(x["id"]): x for x in anuncios if x.get("id")}
 
     async with CATALOGO_ML_LOCK:
         CATALOGO_ML_CACHE["user_id"] = user_id
@@ -3385,9 +3414,12 @@ async def estoque_mini_app():
             box.innerHTML = `<div class="vazio">${esc((d && d.error) || "Não consegui buscar os anúncios.")}</div>`;
             return;
           }
-          document.getElementById("resumo-topo").textContent = `Meus anúncios ativos no ML: ${d.total}`;
+          const rs = d.resumo || {};
+          const partes = Object.keys(rs).map((k) => `${k === "active" ? "ativos" : (k === "paused" ? "pausados" : k)}: ${rs[k].lidos || 0}/${rs[k].total_ml || 0}`);
+          document.getElementById("resumo-topo").textContent = `Meus anúncios no ML: ${d.total} (${partes.join(" · ")})`;
+          const faltou = Object.keys(rs).some((k) => (rs[k].lidos || 0) < (rs[k].total_ml || 0));
           box.className = visao === "grade" ? "modo-grade" : "";
-          box.innerHTML = d.anuncios.map((a) => {
+          box.innerHTML = (faltou ? '<div class="resumo-card">⚠️ O ML informou mais anúncios do que consegui ler. Toque em "Meus anúncios (ML)" de novo em alguns segundos.</div>' : "") + d.anuncios.map((a) => {
             const codigo = String(a.id || "").replace("MLB", "");
             return `
               <div class="item">
@@ -3395,6 +3427,7 @@ async def estoque_mini_app():
                   ${a.imagem ? `<img class="item-thumb" src="${esc(a.imagem)}" alt="Anúncio" loading="lazy" onerror="this.style.display='none'" />` : ""}
                   <div class="item-body">
                     <div class="item-nome">${esc(a.titulo)}</div>
+                    ${a.status === "paused" ? '<div class="tag-div">pausado</div>' : ""}
                   </div>
                 </div>
                 <div class="linha">Código da venda: <strong>${esc(codigo)}</strong></div>
@@ -3828,25 +3861,49 @@ async def post_estoque_restaurar(request: Request):
     return {"ok": True}
 
 
+@app.get("/api/persistencia")
+async def get_persistencia():
+    """Diagnóstico: onde o estoque e o token do ML estão sendo gravados (precisa ser dentro do Disk, ex: /data)."""
+    def info(path: Path) -> dict:
+        return {
+            "caminho": str(path),
+            "existe": path.exists(),
+            "dentro_de_disk_persistente": str(path.resolve()).startswith("/data/"),
+        }
+    ml = TOKENS.get("ml") or _carregar_ml_tokens_sync()
+    return {
+        "estoque": info(ESTOQUE_FILE),
+        "token_ml": info(ML_TOKEN_FILE),
+        "ml_autenticado": bool(ml.get("access_token")),
+        "tem_refresh_token": bool(ml.get("refresh_token")),
+        "dica": "Se dentro_de_disk_persistente for false, o arquivo some a cada deploy (crie o Disk em /data e ajuste ESTOQUE_FILE_PATH e ML_TOKEN_FILE_PATH).",
+    }
+
+
 @app.get("/api/ml/anuncios")
 async def get_ml_anuncios(forcar: bool = True):
-    """Todos os seus anúncios ativos no ML (sem tentar encaixar em nada do estoque)."""
-    itens = await _carregar_catalogo_ativo_ml(forcar_atualizar=forcar)
+    """Todos os seus anúncios no ML (ativos e pausados), sem tentar encaixar em nada do estoque."""
+    user_id = await _obter_user_id_ml()
+    if not user_id:
+        return JSONResponse(status_code=400, content={"ok": False, "error": "ML não autenticado."})
+    itens, resumo = await _buscar_anuncios_ml(user_id, ("active", "paused"))
     if not itens:
         return JSONResponse(status_code=400, content={
             "ok": False,
             "error": "Não veio nenhum anúncio. Confira se o ML está autenticado e se você tem anúncios ativos.",
+            "resumo": resumo,
         })
-    lista = []
-    for it in itens:
-        lista.append({
-            "id": it.get("id"),
-            "titulo": it.get("title"),
-            "preco": it.get("price"),
-            "imagem": _extrair_foto_item_ml(it),
-            "estoque_ml": it.get("available_quantity"),
-        })
-    return {"ok": True, "total": len(lista), "anuncios": lista}
+    ordem = {"active": 0, "paused": 1}
+    itens.sort(key=lambda it: (ordem.get(str(it.get("status")), 2), str(it.get("title") or "")))
+    lista = [{
+        "id": it.get("id"),
+        "titulo": it.get("title"),
+        "preco": it.get("price"),
+        "status": it.get("status"),
+        "imagem": _extrair_foto_item_ml(it),
+        "estoque_ml": it.get("available_quantity"),
+    } for it in itens]
+    return {"ok": True, "total": len(lista), "anuncios": lista, "resumo": resumo}
 
 
 @app.get("/api/ml/recebo")
