@@ -1086,6 +1086,7 @@ class AtualizarItemEstoqueRequest(BaseModel):
     ganho_estimado_venda: float | None = None
     imagem_ml: str | None = None
     ml_item_id: str | None = None
+    recebo_ml: float | None = None  # quanto você recebe por unidade (valor do painel do ML); <=0 limpa
 
 
 class SincronizarMlItemRequest(BaseModel):
@@ -1248,12 +1249,11 @@ async def _baixar_estoque_por_venda(
                     venda_reg = item.get("preco_venda")
                     taxa_reg = taxa if taxa is not None else item.get("taxa")
                 elif item.get("preco_medio_ml") is not None:
-                    venda_reg = float(item["preco_medio_ml"])
-                    regra_v = _regra_por_categoria(_detectar_categoria(str(item.get("nome") or "")))
-                    site_reg = round(venda_reg * (regra_v["classico_pct"] / 100.0), 2)
-                    envio_reg = round(regra_v["frete_padrao_calc"], 2)
-                    taxa_reg = round(site_reg + envio_reg, 2)
-                    estimado = True
+                    if item.get("recebo_ml") is not None:
+                        # usa o "quanto recebo" do ML (nenhuma taxa é chutada)
+                        venda_reg = float(item["preco_medio_ml"])
+                        taxa_reg = round(max(0.0, venda_reg - float(item["recebo_ml"])), 2)
+                        estimado = True
             dados.setdefault("vendas", []).append(
                 _nova_venda(local_limpo, item, unidades_reais, venda_reg, taxa_reg, estimado,
                             taxa_site=site_reg, taxa_envio=envio_reg)
@@ -1337,6 +1337,13 @@ async def _atualizar_item_estoque(dados_req: AtualizarItemEstoqueRequest) -> dic
                     item["ganho_estimado_venda"] = round(float(dados_req.ganho_estimado_venda), 2)
                 if dados_req.imagem_ml is not None:
                     item["imagem_ml"] = _normalizar_url_imagem(dados_req.imagem_ml)
+                if dados_req.recebo_ml is not None:
+                    if float(dados_req.recebo_ml) > 0:
+                        item["recebo_ml"] = round(float(dados_req.recebo_ml), 2)
+                        item["recebo_origem"] = "manual"
+                    else:
+                        item["recebo_ml"] = None
+                        item["recebo_origem"] = None
                 if dados_req.ml_item_id is not None:
                     item["ml_item_id"] = _normalizar_mlb_id(dados_req.ml_item_id)
                     item["ml_vinculo_manual"] = bool(item["ml_item_id"])
@@ -1344,6 +1351,72 @@ async def _atualizar_item_estoque(dados_req: AtualizarItemEstoqueRequest) -> dic
                 _salvar_estoque_sync(dados)
                 return {"ok": True, "item": item}
         return {"ok": False, "erro": "Produto não encontrado."}
+
+
+async def _buscar_recebo_ml(mlb: str | None, preco=None) -> dict:
+    """Quanto você recebe por unidade = preço - comissão (listing_prices) - frete que o vendedor paga
+    (users/{id}/shipping_options/free?item_id=...). Fontes: documentação oficial da API do ML.
+    Devolve também as respostas cruas (comissao_raw / frete_raw) para conferência."""
+    out: dict = {"ok": False}
+    mlb = _normalizar_mlb_id(mlb)
+    if not mlb:
+        out["erro"] = "sem código do anúncio"
+        return out
+    try:
+        it = await _obter_item_ml_por_id(mlb)
+        if not isinstance(it, dict):
+            out["erro"] = "não consegui ler o anúncio"
+            return out
+        p = float(preco if preco is not None else (it.get("price") or 0))
+        if p <= 0:
+            out["erro"] = "anúncio sem preço"
+            return out
+        tipo = it.get("listing_type_id")
+        ship = it.get("shipping") or {}
+        params = {"price": p, "listing_type_id": tipo, "category_id": it.get("category_id")}
+        if ship.get("logistic_type"):
+            params["logistic_type"] = ship.get("logistic_type")
+        st, lp = await _ml_get_json("https://api.mercadolibre.com/sites/MLB/listing_prices", params=params)
+        out["comissao_status"] = st
+        out["comissao_raw"] = lp
+        if st != 200:
+            out["erro"] = f"listing_prices respondeu {st}"
+            return out
+        if isinstance(lp, list):
+            lp = next((x for x in lp if isinstance(x, dict) and x.get("listing_type_id") == tipo), lp[0] if lp else None)
+        if not isinstance(lp, dict) or lp.get("sale_fee_amount") is None:
+            out["erro"] = "listing_prices sem sale_fee_amount"
+            return out
+        comissao = float(lp["sale_fee_amount"])
+        frete = 0.0
+        if ship.get("free_shipping"):
+            uid = await _ml_user_id_avisos()
+            if not uid:
+                out["erro"] = "ML sem autenticação"
+                return out
+            st2, fr = await _ml_get_json(
+                f"https://api.mercadolibre.com/users/{uid}/shipping_options/free",
+                params={"item_id": mlb},
+            )
+            out["frete_status"] = st2
+            out["frete_raw"] = fr
+            if st2 != 200 or not isinstance(fr, dict):
+                out["erro"] = f"shipping_options/free respondeu {st2}"
+                return out
+            try:
+                frete = float(((fr.get("coverage") or {}).get("all_country") or {}).get("list_cost"))
+            except (TypeError, ValueError):
+                out["erro"] = "shipping_options/free sem list_cost"
+                return out
+        recebo = round(p - comissao - frete, 2)
+        if not (0 < recebo < p):
+            out["erro"] = f"resultado fora do esperado ({recebo})"
+            return out
+        out.update({"ok": True, "preco": p, "comissao": round(comissao, 2), "frete": round(frete, 2), "recebo": recebo})
+        return out
+    except Exception as exc:
+        out["erro"] = f"exceção: {exc}"
+        return out
 
 
 async def _sincronizar_item_ml(local: str, item_id: str, forcar_catalogo: bool = False) -> dict:
@@ -1364,6 +1437,7 @@ async def _sincronizar_item_ml(local: str, item_id: str, forcar_catalogo: bool =
         compra_item = float(alvo.get("preco_compra") or 0.0)
         mlb_vinculado = alvo.get("ml_item_id")
         vinculo_manual = bool(alvo.get("ml_vinculo_manual"))
+        recebo_manual = alvo.get("recebo_origem") == "manual"
 
     consulta_ml = await _buscar_dados_ml_produto(
         nome_item,
@@ -1375,11 +1449,28 @@ async def _sincronizar_item_ml(local: str, item_id: str, forcar_catalogo: bool =
     if not consulta_ml.get("ok"):
         return consulta_ml
 
+    recebo_api = None
+    if (
+        not recebo_manual
+        and consulta_ml.get("origem") in ("vinculo_mlb", "catalogo_ativo")
+        and consulta_ml.get("item_id")
+    ):
+        r_api = await _buscar_recebo_ml(consulta_ml.get("item_id"), consulta_ml.get("preco_medio_ml"))
+        if r_api.get("ok"):
+            recebo_api = r_api["recebo"]
+
     async with ESTOQUE_LOCK:
         dados = _carregar_estoque_sync()
         for item in dados[local_limpo]:
             if item.get("id") == item_id:
                 item["ml_ultima_tentativa"] = int(time.time())
+                if item.get("recebo_origem") != "manual":
+                    if recebo_api is not None:
+                        item["recebo_ml"] = recebo_api
+                        item["recebo_origem"] = "api"
+                    elif item.get("recebo_origem") == "api":
+                        item["recebo_ml"] = None
+                        item["recebo_origem"] = None
                 if consulta_ml.get("origem") in ("vinculo_mlb", "catalogo_ativo", "mercado_publico"):
                     item["ml_validado_v2"] = True
                 if consulta_ml.get("vinculo_descartado") and not item.get("ml_vinculo_manual"):
@@ -1439,7 +1530,12 @@ async def _sincronizar_local_ml(
                 or item.get("imagem_ml")
                 or item.get("preco_medio_ml") is not None
             )
-            if apenas_novos_ou_sem_dados and ja_tem_dados and not revalidar:
+            precisa_recebo = bool(
+                item.get("ml_item_id")
+                and item.get("recebo_ml") is None
+                and item.get("recebo_origem") is None
+            )
+            if apenas_novos_ou_sem_dados and ja_tem_dados and not revalidar and not precisa_recebo:
                 ignorados += 1
                 continue
             ult = int(item.get("ml_ultima_tentativa") or 0)
@@ -1934,7 +2030,7 @@ async def _registrar_venda_ml(o: dict) -> list[str]:
             _recalcular_valores_venda(alvo)
             _salvar_estoque_sync(dados)
             notas.append(
-                f"Venda {_brl(preco)} | Taxa do site: {_brl(site_un)} | Envio (sua parte): {_brl(envio_un)} | Pós taxas: {_brl(preco - taxa_un)} "
+                f"Vendido por {_brl(preco)} | Você recebe {_brl(preco - taxa_un)} "
                 f"| Lucro/un: {_brl(preco - taxa_un - float(alvo.get('preco_compra') or 0))}"
             )
     return notas
@@ -2681,7 +2777,6 @@ async def estoque_mini_app():
           width: 100%; height: auto; min-width: 0; aspect-ratio: 1 / 1; padding: 8px;
         }
         #lista-itens.modo-grade .item-body { width: 100%; }
-        #lista-itens.modo-grade .vinculo-box,
         #lista-itens.modo-grade .venda-box { display: none; }
         #lista-itens.modo-grade .acoes { flex-wrap: wrap; }
         #lista-itens.modo-grade .item-nome { font-size: 13px; }
@@ -2800,6 +2895,7 @@ async def estoque_mini_app():
           document.getElementById("tab-mgo").classList.toggle("active", guia === "mgo");
           document.getElementById("tab-vendidos").classList.toggle("active", guia === "vendidos");
           document.getElementById("tab-envios").classList.toggle("active", guia === "envios");
+          document.getElementById("lucro-total").style.display = guia === "vendidos" ? "block" : "none";
           document.getElementById("card-add").style.display = (guia === "vendidos" || guia === "envios") ? "none" : "block";
           renderDivisoes();
           render();
@@ -2874,18 +2970,20 @@ async def estoque_mini_app():
           const r = calcVendas(estoqueCache.vendas || []);
           const box = document.getElementById("lucro-total");
           box.innerHTML = `
-            <div>Recebido pós taxas (envio + taxa ML): <strong>${fmtBRL(r.posTaxas)}</strong></div>
+            <div>Total recebido: <strong>${fmtBRL(r.posTaxas)}</strong></div>
             <div>Lucro total das vendas: <strong class="${r.lucro >= 0 ? "lucro-ok" : "lucro-neg"}">${fmtBRL(r.lucro)}</strong>
             · ${r.unidades} un. vendida(s)${r.semPreco ? ` · ${r.semPreco} sem preço de venda (não entram no lucro)` : ""}</div>`;
         }
 
         async function salvarRegistroVenda(vid) {
           const vRaw = document.getElementById(`rv-venda-${vid}`).value.trim().replace(",", ".");
-          const tRaw = document.getElementById(`rv-taxa-${vid}`).value.trim().replace(",", ".");
+          const rRaw = document.getElementById(`rv-rec-${vid}`).value.trim().replace(",", ".");
           const uRaw = document.getElementById(`rv-un-${vid}`).value.trim();
           const body = { venda_id: vid };
           if (vRaw !== "" && !isNaN(parseFloat(vRaw))) body.preco_venda = parseFloat(vRaw);
-          if (tRaw !== "" && !isNaN(parseFloat(tRaw))) body.taxa = parseFloat(tRaw);
+          if (rRaw !== "" && !isNaN(parseFloat(rRaw)) && body.preco_venda !== undefined) {
+            body.taxa = Math.max(0, Math.round((body.preco_venda - parseFloat(rRaw)) * 100) / 100);
+          }
           if (uRaw !== "" && parseInt(uRaw, 10) >= 1) body.unidades = parseInt(uRaw, 10);
           await fetch("/api/vendas/atualizar", {
             method: "POST",
@@ -2968,6 +3066,7 @@ async def estoque_mini_app():
                 <div class="item-nome">${e.titulo}${atrasado ? " ⏰ ATRASADO" : ""}</div>
                 <div class="linha">Pedido #${e.pedido} · Status: <strong>${e.status}${e.substatus ? " / " + e.substatus : ""}</strong></div>
                 <div class="linha">Vendido em: <strong>${fmtData(e.data_venda)}</strong></div>
+                ${e.preco_compra !== null && e.preco_compra !== undefined ? `<div class="linha">Preço de compra: <strong>${fmtBRL(e.preco_compra)}</strong></div>` : ""}
                 <div class="linha">Despachar até: <strong>${fmtData(e.limite_envio)}</strong></div>
                 <div class="linha">Entrega estimada: <strong>${fmtData(e.entrega_estimada)}</strong></div>
                 ${e.tipo_logistica ? `<div class="linha">Logística: ${e.tipo_logistica}</div>` : ""}
@@ -2994,8 +3093,8 @@ async def estoque_mini_app():
             document.getElementById("resumo-topo").textContent = `Vendidos: ${r.unidades} unidade(s) em ${lista.length} venda(s)`;
             resumoBox.innerHTML = lista.length ? `
               <div class="resumo-card">
-                <div>Compra: <strong>${fmtBRL(r.compra)}</strong> · Vendas: <strong>${fmtBRL(r.receita)}</strong> · Taxas: <strong>${fmtBRL(r.taxas)}</strong></div>
-                <div>Preço pós taxas (envio + taxa ML): <strong>${fmtBRL(r.posTaxas)}</strong></div>
+                <div>Compra: <strong>${fmtBRL(r.compra)}</strong> · Vendido: <strong>${fmtBRL(r.receita)}</strong></div>
+                <div>Recebido: <strong>${fmtBRL(r.posTaxas)}</strong></div>
                 <div>Lucro total (este filtro): <strong class="${r.lucro >= 0 ? "lucro-ok" : "lucro-neg"}">${fmtBRL(r.lucro)}</strong></div>
               </div>` : "";
             if (!lista.length) {
@@ -3011,12 +3110,6 @@ async def estoque_mini_app():
               const lucroTot = lucroUn !== null ? lucroUn * u : null;
               const cls = lucroTot === null ? "" : (lucroTot >= 0 ? "lucro-ok" : "lucro-neg");
               const data = v.vendido_em ? new Date(Number(v.vendido_em)).toLocaleDateString("pt-BR") : "";
-              const temDetalhe = v.taxa_site !== undefined && v.taxa_envio !== undefined;
-              const linhasTaxa = temDetalhe
-                ? `<div class="linha">Taxa do site (ML): <strong>${pv !== null ? fmtBRL(v.taxa_site) : "—"}</strong></div>
-                   <div class="linha">Envio (sua parte, ML paga 50%): <strong>${pv !== null ? fmtBRL(v.taxa_envio) : "—"}</strong></div>
-                   <div class="linha">Taxas totais: <strong>${pv !== null ? fmtBRL(tx) : "—"}</strong></div>`
-                : `<div class="linha">Taxa (total): <strong>${pv !== null ? fmtBRL(tx) : "—"}</strong></div>`;
               return `
                 <div class="item">
                   <div class="item-header">
@@ -3031,13 +3124,12 @@ async def estoque_mini_app():
                   </div>
                   <div class="linha">Preço de compra: <strong>${fmtBRL(c)}</strong></div>
                   <div class="linha">Preço de venda: <strong>${pv !== null ? fmtBRL(pv) : "—"}</strong>${v.estimado ? " (estimado pelo ML)" : ""}</div>
-                  ${linhasTaxa}
+                  <div class="linha">Você recebe: <strong>${pv !== null ? fmtBRL(pv - tx) : "—"}</strong></div>
                   <div class="linha">Lucro por unidade: <span class="${cls}">${lucroUn !== null ? fmtBRL(lucroUn) : "—"}</span></div>
-                  <div class="linha">Preço pós taxas (envio + taxa ML): <strong>${pv !== null ? fmtBRL((pv - tx) * u) : "—"}</strong></div>
                   <div class="linha">Lucro total (${u} un.): <span class="${cls}">${lucroTot !== null ? fmtBRL(lucroTot) : "—"}</span></div>
                   <div class="venda-box">
                     <input id="rv-venda-${v.id}" type="number" step="0.01" placeholder="Venda (R$)" value="${pv !== null ? pv : ""}" />
-                    <input id="rv-taxa-${v.id}" type="number" step="0.01" placeholder="Taxa (R$)" value="${pv !== null ? tx : ""}" />
+                    <input id="rv-rec-${v.id}" type="number" step="0.01" placeholder="Recebido (R$)" value="${pv !== null ? (pv - tx).toFixed(2) : ""}" />
                     <input id="rv-un-${v.id}" type="number" min="1" step="1" placeholder="Un." value="${u}" />
                     <button class="btn-sm" onclick="salvarRegistroVenda('${v.id}')">Salvar</button>
                   </div>
@@ -3155,7 +3247,8 @@ async def estoque_mini_app():
             const qtdNum = Number(item.quantidade || 0);
             const mediaMl = (item.preco_medio_ml !== null && item.preco_medio_ml !== undefined) ? Number(item.preco_medio_ml) : null;
             const ganhoEst = (item.ganho_estimado_venda !== null && item.ganho_estimado_venda !== undefined) ? Number(item.ganho_estimado_venda) : null;
-            const ganhoClasse = ganhoEst === null ? "" : (ganhoEst >= 0 ? "lucro-ok" : "lucro-neg");
+            const ganhoReal = (item.ganho_real !== null && item.ganho_real !== undefined) ? Number(item.ganho_real) : null;
+            const ganhoClasse = ganhoReal === null ? "" : (ganhoReal >= 0 ? "lucro-ok" : "lucro-neg");
             return `
               <div class="item">
                 <div class="item-header">
@@ -3169,16 +3262,18 @@ async def estoque_mini_app():
                   </div>
                 </div>
                 <div class="linha">Preço de compra: <strong>${fmtBRL(item.preco_compra)}</strong></div>
-                <div class="linha">Preço médio no ML: <strong>${mediaMl !== null ? fmtBRL(mediaMl) : "—"}</strong></div>
-                ${item.taxa_site_est !== undefined ? `
-                  <div class="linha">Taxa do site (${item.taxa_pct_est}%): <strong>${fmtBRL(item.taxa_site_est)}</strong></div>
-                  <div class="linha">Envio (ML paga 50%): <strong>${fmtBRL(item.taxa_envio_est)}</strong></div>
-                  <div class="linha">Preço pós taxas: <strong>${fmtBRL(item.pos_taxas_est)}</strong></div>` : ""}
-                <div class="linha">Quanto ganharia vendendo: <span class="${ganhoClasse}">${ganhoEst !== null ? fmtBRL(ganhoEst) : "—"}</span></div>
+                <div class="linha">Preço de venda (ML): <strong>${mediaMl !== null ? fmtBRL(mediaMl) : "—"}</strong></div>
+                <div class="linha">Você recebe: <strong>${item.recebo_ml !== null && item.recebo_ml !== undefined ? fmtBRL(item.recebo_ml) : "—"}</strong></div>
+                <div class="linha">Quanto ganharia vendendo: <span class="${ganhoClasse}">${ganhoReal !== null ? fmtBRL(ganhoReal) : "— (informe quanto você recebe)"}</span></div>
                 <div class="vinculo-box">
                   <input id="mlb-${item.id}" type="text" placeholder="Código da venda" value="${String(item.ml_item_id || "").replace("MLB", "")}" />
                   <button class="btn-sm" onclick="vincularMlb('${guiaAtual}', '${item.id}')">Vincular</button>
                 </div>
+                ${(item.recebo_ml === null || item.recebo_ml === undefined) ? `
+                <div class="vinculo-box">
+                  <input id="rec-${item.id}" type="number" step="0.01" placeholder="Não consegui puxar do ML - digite quanto recebe" />
+                  <button class="btn-sm" onclick="salvarRecebo('${guiaAtual}', '${item.id}')">Salvar</button>
+                </div>` : ""}
                 <div class="acoes">
                   <button class="btn-sm btn-ml" id="btn-ml-${item.id}" onclick="buscarMlItem('${guiaAtual}', '${item.id}')">Buscar ML</button>
                   <button class="btn-sm" onclick="baixarUm('${guiaAtual}', '${item.id}')">-1 (venda)</button>
@@ -3200,6 +3295,18 @@ async def estoque_mini_app():
             body: JSON.stringify({ local: loc, item_id: itemId })
           });
           if (!resp.ok) setStatus("Não consegui remover o item.");
+          await carregar();
+        }
+
+        async function salvarRecebo(loc, itemId) {
+          const raw = document.getElementById(`rec-${itemId}`).value.trim().replace(",", ".");
+          const v = raw === "" ? 0 : parseFloat(raw);
+          if (isNaN(v)) { setStatus("Valor inválido."); return; }
+          await fetch("/api/estoque/atualizar-item", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ local: loc, item_id: itemId, recebo_ml: v })
+          });
           await carregar();
         }
 
@@ -3376,21 +3483,16 @@ async def estoque_mini_app():
 
 
 def _enriquecer_taxas_est(dados: dict) -> dict:
-    """Só para exibição (não é salvo): taxa do site + envio (sua parte) estimados pelo preço do anúncio."""
+    """Só para exibição: ganho usando o 'quanto recebo' do ML (nada é estimado por tabela)."""
     for loc in ("canoas", "mgo"):
         for it in dados.get(loc, []):
-            pm = it.get("preco_medio_ml")
-            if pm is None:
+            rec = it.get("recebo_ml")
+            if rec is None:
                 continue
             try:
-                regra = _regra_por_categoria(_detectar_categoria(str(it.get("nome") or "")))
-                pm = float(pm)
-                site = round(pm * regra["classico_pct"] / 100.0, 2)
-                envio = round(float(regra["frete_padrao_calc"]), 2)
-                it["taxa_pct_est"] = regra["classico_pct"]
-                it["taxa_site_est"] = site
-                it["taxa_envio_est"] = envio
-                it["pos_taxas_est"] = round(pm - site - envio, 2)
+                it["ganho_real"] = round(float(rec) - float(it.get("preco_compra") or 0.0), 2)
+                if it.get("preco_medio_ml") is not None:
+                    it["taxas_total_ml"] = round(float(it["preco_medio_ml"]) - float(rec), 2)
             except Exception:
                 pass
     return dados
@@ -3429,6 +3531,12 @@ async def post_estoque(dados: CriarItemEstoqueRequest):
     if not nome_limpo:
         return JSONResponse(status_code=400, content={"ok": False, "error": "Informe o MLB ou o nome do produto."})
 
+    recebo_novo = None
+    if dados_ml:
+        r_novo = await _buscar_recebo_ml(mlb_novo, dados_ml.get("preco_medio_ml"))
+        if r_novo.get("ok"):
+            recebo_novo = r_novo["recebo"]
+
     div_limpa = _normalizar_divisao(dados.divisao, nome_limpo)
     agora_ms = int(time.time() * 1000)
 
@@ -3453,6 +3561,8 @@ async def post_estoque(dados: CriarItemEstoqueRequest):
             "ml_item_id": mlb_novo,
             "ml_vinculo_manual": bool(mlb_novo),
             "ml_validado_v2": bool(mlb_novo),
+            "recebo_ml": recebo_novo,
+            "recebo_origem": "api" if recebo_novo is not None else None,
         }
         dados_atuais[local_limpo].append(novo_item)
         _salvar_estoque_sync(dados_atuais)
@@ -3626,6 +3736,7 @@ async def _listar_envios_ml(forcar: bool = False) -> dict:
         envios.append({
             "pedido": o.get("id"),
             "titulo": _titulo_pedido(o),
+            "mlb": _normalizar_mlb_id(str((((o.get("order_items") or [{}])[0]).get("item") or {}).get("id") or "")),
             "status": status,
             "substatus": ship.get("substatus"),
             "tipo_logistica": ship.get("logistic_type"),
@@ -3645,7 +3756,14 @@ async def get_envios(forcar: bool = False):
     res = await _listar_envios_ml(forcar)
     if not res.get("ok"):
         return JSONResponse(status_code=400, content=res)
-    return res
+    async with ESTOQUE_LOCK:
+        est = _carregar_estoque_sync()
+    compra = {}
+    for loc in ("canoas", "mgo"):
+        for it in est.get(loc, []):
+            if it.get("ml_item_id"):
+                compra.setdefault(it["ml_item_id"], it.get("preco_compra"))
+    return {"ok": True, "envios": [dict(e, preco_compra=compra.get(e.get("mlb"))) for e in res["envios"]]}
 
 
 @app.post("/api/estoque/remover")
@@ -3688,6 +3806,13 @@ async def post_estoque_restaurar(request: Request):
             pass
         _salvar_estoque_sync(_normalizar_dados_estoque(raw))
     return {"ok": True}
+
+
+@app.get("/api/ml/recebo")
+async def get_ml_recebo(item: str):
+    """Diagnóstico: mostra comissão, frete e quanto você recebe, com as respostas cruas do ML.
+    Compare 'recebo' com o valor do painel do ML. Ex: /api/ml/recebo?item=8000012170"""
+    return await _buscar_recebo_ml(item)
 
 
 @app.get("/api/avisos/status")
