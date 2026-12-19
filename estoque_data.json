@@ -53,7 +53,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797646866
+      "ml_ultima_tentativa": 1797647462
     },
     {
       "id": "canoas_1797364989355_4",
@@ -68,11 +68,14 @@
       "bloco_planilha": "tech",
       "criado_em": 1797364989355,
       "vendido_em": null,
-      "preco_medio_ml": null,
-      "ganho_estimado_venda": null,
-      "imagem_ml": null,
-      "ml_item_id": null,
-      "ml_ultima_tentativa": 1797646883
+      "preco_medio_ml": 839.0,
+      "ganho_estimado_venda": 154.32,
+      "imagem_ml": "https://http2.mlstatic.com/D_920822-MLA99469912962_112025-O.jpg",
+      "ml_item_id": "MLB7999621780",
+      "ml_ultima_tentativa": 1797647463,
+      "recebo_ml": 704.48,
+      "recebo_origem": "api",
+      "ml_validado_v2": true
     },
     {
       "id": "canoas_1797364989356_5",
@@ -91,7 +94,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797646899
+      "ml_ultima_tentativa": 1797647479
     },
     {
       "id": "canoas_1797364989357_6",
@@ -128,7 +131,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797646915
+      "ml_ultima_tentativa": 1797647495
     },
     {
       "id": "canoas_1797364989359_8",
@@ -143,11 +146,14 @@
       "bloco_planilha": "tech",
       "criado_em": 1797364989359,
       "vendido_em": null,
-      "preco_medio_ml": null,
-      "ganho_estimado_venda": null,
-      "imagem_ml": null,
-      "ml_item_id": null,
-      "ml_ultima_tentativa": 1797646932
+      "preco_medio_ml": 380.0,
+      "ganho_estimado_venda": 146.4,
+      "imagem_ml": "https://http2.mlstatic.com/D_604192-MLA99991317979_112025-O.jpg",
+      "ml_item_id": "MLB8148972360",
+      "ml_ultima_tentativa": 1797647496,
+      "recebo_ml": 305.05,
+      "recebo_origem": "api",
+      "ml_validado_v2": true
     },
     {
       "id": "canoas_1797364989360_9",
@@ -166,7 +172,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797646948
+      "ml_ultima_tentativa": 1797647512
     },
     {
       "id": "canoas_1797364989361_10",
@@ -185,7 +191,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797646965
+      "ml_ultima_tentativa": 1797647528
     },
     {
       "id": "canoas_1797364989362_11",
@@ -204,7 +210,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797646981
+      "ml_ultima_tentativa": 1797647545
     },
     {
       "id": "canoas_1797364989363_12",
@@ -223,7 +229,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797646998
+      "ml_ultima_tentativa": 1797647561
     },
     {
       "id": "canoas_1797364989364_13",
@@ -242,7 +248,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797647014
+      "ml_ultima_tentativa": 1797647578
     },
     {
       "id": "canoas_1797364989365_14",
@@ -293,11 +299,14 @@
       "bloco_planilha": "tech",
       "criado_em": 1797364989367,
       "vendido_em": null,
-      "preco_medio_ml": null,
-      "ganho_estimado_venda": null,
-      "imagem_ml": null,
-      "ml_item_id": null,
-      "ml_ultima_tentativa": 1797647031
+      "preco_medio_ml": 449.0,
+      "ganho_estimado_venda": 121.62,
+      "imagem_ml": "https://http2.mlstatic.com/D_663662-MLB119383734727_102026-O.jpg",
+      "ml_item_id": "MLB5349062005",
+      "ml_ultima_tentativa": 1797647578,
+      "recebo_ml": 374.16,
+      "recebo_origem": "api",
+      "ml_validado_v2": true
     },
     {
       "id": "canoas_1797364989368_17",
@@ -316,7 +325,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797647047
+      "ml_ultima_tentativa": 1797647586
     },
     {
       "id": "canoas_1797364989369_18",
@@ -353,7 +362,7 @@
       "ganho_estimado_venda": 426.47,
       "imagem_ml": "https://http2.mlstatic.com/D_992243-MLA114682155582_082026-O.jpg",
       "ml_item_id": "MLB8148955580",
-      "ml_ultima_tentativa": 1797647047,
+      "ml_ultima_tentativa": 1797647587,
       "recebo_ml": 1885.63,
       "recebo_origem": "api",
       "ml_validado_v2": true
@@ -375,7 +384,7 @@
       "ganho_estimado_venda": 153.9,
       "imagem_ml": "https://http2.mlstatic.com/D_813266-MLA113388791842_072026-O.jpg",
       "ml_item_id": "MLB5696785205",
-      "ml_ultima_tentativa": 1797647048,
+      "ml_ultima_tentativa": 1797647587,
       "recebo_ml": 402.75,
       "recebo_origem": "api",
       "ml_validado_v2": true
@@ -397,7 +406,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797647064
+      "ml_ultima_tentativa": 1797647603
     },
     {
       "id": "canoas_1797364989373_22",
