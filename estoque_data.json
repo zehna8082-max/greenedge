@@ -53,7 +53,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797701180
+      "ml_ultima_tentativa": 1797706618
     },
     {
       "id": "canoas_1797364989355_4",
@@ -72,7 +72,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797701180
+      "ml_ultima_tentativa": 1797706634
     },
     {
       "id": "canoas_1797364989356_5",
@@ -91,7 +91,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797701181
+      "ml_ultima_tentativa": 1797706651
     },
     {
       "id": "canoas_1797364989357_6",
@@ -128,7 +128,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797701182
+      "ml_ultima_tentativa": 1797706667
     },
     {
       "id": "canoas_1797364989359_8",
@@ -147,7 +147,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797701183
+      "ml_ultima_tentativa": 1797706684
     },
     {
       "id": "canoas_1797364989360_9",
@@ -166,7 +166,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797701183
+      "ml_ultima_tentativa": 1797706700
     },
     {
       "id": "canoas_1797364989361_10",
@@ -185,7 +185,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797701184
+      "ml_ultima_tentativa": 1797706717
     },
     {
       "id": "canoas_1797364989362_11",
@@ -204,7 +204,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797701186
+      "ml_ultima_tentativa": 1797706733
     },
     {
       "id": "canoas_1797364989363_12",
@@ -223,7 +223,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797701187
+      "ml_ultima_tentativa": 1797706750
     },
     {
       "id": "canoas_1797364989364_13",
@@ -242,7 +242,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797701189
+      "ml_ultima_tentativa": 1797706766
     },
     {
       "id": "canoas_1797364989365_14",
@@ -297,7 +297,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797701190
+      "ml_ultima_tentativa": 1797706774
     },
     {
       "id": "canoas_1797364989369_18",
@@ -334,7 +334,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797701192
+      "ml_ultima_tentativa": 1797706791
     },
     {
       "id": "canoas_1797364989373_22",
@@ -353,7 +353,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797701196
+      "ml_ultima_tentativa": 1797706807
     },
     {
       "id": "canoas_1797364989375_24",
@@ -372,7 +372,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797701197
+      "ml_ultima_tentativa": 1797706824
     },
     {
       "id": "canoas_1797364989376_25",
@@ -391,7 +391,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797701199
+      "ml_ultima_tentativa": 1797706840
     },
     {
       "id": "canoas_1797364989377_26",
@@ -964,7 +964,7 @@
     {
       "id": "canoas_1797647973518_65",
       "nome": "Mouse Gamer Xt Racer Rush Xtm210 Rgb - 7.200 Dpi Preto",
-      "quantidade": 2,
+      "quantidade": 5,
       "preco_compra": 20.0,
       "preco_venda": null,
       "taxa": null,
@@ -1910,7 +1910,7 @@
     {
       "id": "canoas_1797651751703_107",
       "nome": "Caixa Para Ferramentas Tramontina Master Sanfonada 43800/305 Vermelha 5 Gavetas Vermelho",
-      "quantidade": 8,
+      "quantidade": 10,
       "preco_compra": 28.0,
       "preco_venda": null,
       "taxa": null,
@@ -1996,7 +1996,7 @@
       "ml_validado_v2": false,
       "recebo_ml": null,
       "recebo_origem": null,
-      "ml_ultima_tentativa": 1797701208
+      "ml_ultima_tentativa": 1797652759
     },
     {
       "id": "mgo_1797652948197_2",
@@ -2019,7 +2019,7 @@
       "ml_validado_v2": false,
       "recebo_ml": null,
       "recebo_origem": null,
-      "ml_ultima_tentativa": 1797701209
+      "ml_ultima_tentativa": 1797652973
     },
     {
       "id": "mgo_1797653492460_3",
@@ -2042,7 +2042,7 @@
       "ml_validado_v2": false,
       "recebo_ml": null,
       "recebo_origem": null,
-      "ml_ultima_tentativa": 1797701210
+      "ml_ultima_tentativa": 1797653501
     },
     {
       "id": "mgo_1797653728625_4",
@@ -2065,29 +2065,7 @@
       "ml_validado_v2": false,
       "recebo_ml": null,
       "recebo_origem": null,
-      "ml_ultima_tentativa": 1797701211
-    },
-    {
-      "id": "mgo_1797701277929_5",
-      "nome": "Mouse Gamer Xt Racer Rush Xtm210 Rgb - 7.200 Dpi Preto",
-      "quantidade": 3,
-      "preco_compra": 20.0,
-      "preco_venda": null,
-      "taxa": null,
-      "preco_final": null,
-      "lucro": null,
-      "divisao": "tech",
-      "bloco_planilha": "tech",
-      "criado_em": 1797701277929,
-      "vendido_em": null,
-      "preco_medio_ml": 75.0,
-      "ganho_estimado_venda": 26.0,
-      "imagem_ml": "https://http2.mlstatic.com/D_651178-MLU74161901809_012024-O.webp",
-      "ml_item_id": "MLB7999803324",
-      "ml_vinculo_manual": true,
-      "ml_validado_v2": true,
-      "recebo_ml": 65.25,
-      "recebo_origem": "api"
+      "ml_ultima_tentativa": 1797653737
     }
   ],
   "vendas": [
@@ -2840,36 +2818,6 @@
       "taxa": 164.85,
       "estimado": true,
       "vendido_em": 1797656550046
-    },
-    {
-      "id": "v_e2692835f6",
-      "local": "canoas",
-      "item_id": "canoas_1797651751703_107",
-      "nome": "Caixa Para Ferramentas Tramontina Master Sanfonada 43800/305 Vermelha 5 Gavetas Vermelho",
-      "imagem_ml": "https://http2.mlstatic.com/D_713154-MLA122177256470_122026-O.jpg",
-      "ml_item_id": "MLB5736337415",
-      "divisao": "geral",
-      "unidades": 1,
-      "preco_compra": 28.0,
-      "preco_venda": 100.0,
-      "taxa": 41.15,
-      "estimado": true,
-      "vendido_em": 1797701261294
-    },
-    {
-      "id": "v_aa687f2f69",
-      "local": "canoas",
-      "item_id": "canoas_1797651751703_107",
-      "nome": "Caixa Para Ferramentas Tramontina Master Sanfonada 43800/305 Vermelha 5 Gavetas Vermelho",
-      "imagem_ml": "https://http2.mlstatic.com/D_713154-MLA122177256470_122026-O.jpg",
-      "ml_item_id": "MLB5736337415",
-      "divisao": "geral",
-      "unidades": 1,
-      "preco_compra": 28.0,
-      "preco_venda": 100.0,
-      "taxa": 41.15,
-      "estimado": true,
-      "vendido_em": 1797701262889
     }
   ]
 }
