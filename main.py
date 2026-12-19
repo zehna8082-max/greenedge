@@ -2327,6 +2327,44 @@ async def _github_salvar_backup(conteudo: str) -> str:
         return "ok" if rp.status_code in (200, 201) else f"erro gravando {rp.status_code}"
 
 
+async def _github_salvar_estoque_no_arquivo(conteudo: str) -> dict:
+    """Botão 'Salvar no GitHub': grava o estoque atual no arquivo estoque_data.json do repositório
+    (procura o caminho certo no repo; usa a branch padrão, ou GITHUB_MANUAL_BRANCH se definida)."""
+    if not (GITHUB_TOKEN and GITHUB_REPO):
+        return {"ok": False, "error": "Faltam GITHUB_TOKEN e GITHUB_REPO nas variáveis do Render."}
+    base = f"https://api.github.com/repos/{GITHUB_REPO}"
+    async with httpx.AsyncClient(timeout=30.0) as c:
+        rr = await c.get(base, headers=_gh_headers())
+        if rr.status_code != 200:
+            return {"ok": False, "error": f"GitHub respondeu {rr.status_code} ao abrir o repositório (token/nome do repo corretos?)."}
+        branch = os.getenv("GITHUB_MANUAL_BRANCH", "").strip() or rr.json().get("default_branch", "main")
+        caminho = os.getenv("GITHUB_ESTOQUE_PATH", "").strip()
+        if not caminho:
+            caminho = "estoque_data.json"
+            rt = await c.get(f"{base}/git/trees/{branch}", headers=_gh_headers(), params={"recursive": "1"})
+            if rt.status_code == 200:
+                achados = [
+                    t.get("path", "") for t in rt.json().get("tree", [])
+                    if t.get("type") == "blob" and t.get("path", "").endswith("estoque_data.json")
+                ]
+                if achados:
+                    caminho = sorted(achados, key=len)[0]
+        rf = await c.get(f"{base}/contents/{caminho}", headers=_gh_headers(), params={"ref": branch})
+        sha_arq = rf.json().get("sha") if rf.status_code == 200 else None
+        agora = datetime.now(TZ_AVISOS).strftime("%d/%m/%Y %H:%M")
+        corpo = {
+            "message": f"estoque salvo pelo painel ({agora})",
+            "content": base64.b64encode(conteudo.encode("utf-8")).decode("ascii"),
+            "branch": branch,
+        }
+        if sha_arq:
+            corpo["sha"] = sha_arq
+        rp = await c.put(f"{base}/contents/{caminho}", headers=_gh_headers(), json=corpo)
+        if rp.status_code not in (200, 201):
+            return {"ok": False, "error": f"GitHub recusou gravar ({rp.status_code}): {rp.text[:200]}"}
+        return {"ok": True, "arquivo": caminho, "branch": branch}
+
+
 async def _github_ler_backup() -> str | None:
     if not (GITHUB_TOKEN and GITHUB_REPO):
         return None
@@ -2823,7 +2861,10 @@ async def estoque_mini_app():
           <h1>Estoque</h1>
           <div class="sub" id="resumo-topo">Carregando...</div>
         </div>
-        <button class="btn-sync-all" id="btn-sync-all" onclick="sincronizarLocal()">Meus anúncios (ML)</button>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+          <button class="btn-sync-all" id="btn-github" onclick="salvarNoGithub()">💾 Salvar no GitHub</button>
+          <button class="btn-sync-all" id="btn-sync-all" onclick="sincronizarLocal()">Meus anúncios (ML)</button>
+        </div>
       </div>
       <div class="status-msg" id="status-msg"></div>
       <div class="resumo-card" id="lucro-total"></div>
@@ -3316,6 +3357,26 @@ async def estoque_mini_app():
               </div>
             `;
           }).join("");
+        }
+
+        async function salvarNoGithub() {
+          if (!confirm("Salvar o estoque atual no arquivo do GitHub? (se o deploy automático do Render estiver ligado, ele reinicia por ~1-2 min)")) return;
+          const btn = document.getElementById("btn-github");
+          btn.disabled = true;
+          const antes = btn.textContent;
+          btn.textContent = "Salvando...";
+          try {
+            const resp = await fetch("/api/github/salvar-estoque", { method: "POST" });
+            const d = await resp.json();
+            setStatus(resp.ok && d.ok
+              ? `Salvo no GitHub: ${d.arquivo} (branch ${d.branch}).`
+              : "Não salvou: " + (d.error || "erro desconhecido"));
+          } catch (e) {
+            setStatus("Erro de rede ao salvar no GitHub.");
+          } finally {
+            btn.disabled = false;
+            btn.textContent = antes;
+          }
         }
 
         async function removerItem(loc, itemId) {
@@ -3833,6 +3894,18 @@ async def post_estoque_remover(dados: RemoverItemRequest):
             return JSONResponse(status_code=404, content={"ok": False, "error": "Item não encontrado."})
         _salvar_estoque_sync(d)
     return {"ok": True}
+
+
+@app.post("/api/github/salvar-estoque")
+async def post_github_salvar_estoque():
+    async with ESTOQUE_LOCK:
+        dados = _carregar_estoque_sync()
+    if _total_itens_estoque(dados) == 0:
+        return JSONResponse(status_code=400, content={"ok": False, "error": "Estoque vazio: não vou sobrescrever o arquivo do GitHub."})
+    res = await _github_salvar_estoque_no_arquivo(json.dumps(dados, ensure_ascii=False, indent=2))
+    if not res.get("ok"):
+        return JSONResponse(status_code=400, content=res)
+    return res
 
 
 @app.get("/api/backup/agora")
