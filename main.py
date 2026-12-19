@@ -2590,7 +2590,7 @@ async def lifespan(app: FastAPI):
             t.cancel()
 
 
-app = FastAPI(title="Green Edge Backend", lifespan=lifespan)
+app = FastAPI(title="Green Edge Backend", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
 @app.get("/health", include_in_schema=False)
@@ -2667,7 +2667,6 @@ async def home():
         <h1>Green Edge</h1>
         <p>Servidor ativo e conectado:<br /><strong>{TUNNEL_URL}</strong></p>
         <a class="btn" href="/estoque">Abrir Estoque (Canoas / Montenegro)</a>
-        <a class="btn-sec" href="/docs">Abrir /docs</a>
         <div class="meta">Rotas: /estoque · /api/estoque · /api/ml/status · /health · /callback · /webhook · /telegram/webhook</div>
       </div>
     </body>
