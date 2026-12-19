@@ -4010,6 +4010,7 @@ async def estoque_mini_app():
 # LOGIN: Telegram (Mini App assinado) = passe livre; convidado = código "kssio"
 # ------------------------------------------------------------------
 CODIGO_CONVIDADO = os.getenv("CODIGO_CONVIDADO", "kssio").strip().lower()
+CODIGO_TOTAL = os.getenv("CODIGO_TOTAL", "naonao").strip().lower()  # acesso total (igual ao Telegram): sem backup nem alertas
 NOME_CONVIDADO = os.getenv("NOME_CONVIDADO", "kssio").strip() or "kssio"
 TG_USUARIOS_LIBERADOS = {x.strip() for x in os.getenv("TG_USUARIOS_LIBERADOS", "").split(",") if x.strip()}
 SESSAO_HORAS = 12
@@ -4206,6 +4207,13 @@ async def post_login(dados: LoginRequest, request: Request):
     if ate > agora:
         return JSONResponse(status_code=429, content={"ok": False, "error": "Muitas tentativas. Aguarde alguns minutos."})
     codigo = (dados.codigo or "").strip().lower()
+    if codigo and CODIGO_TOTAL and hmac.compare_digest(codigo.encode(), CODIGO_TOTAL.encode()):
+        LOGIN_FALHAS.pop(ip, None)
+        try:
+            await _enviar_telegram(TELEGRAM_NOTIFY_CHAT_ID, "🔓 Entrada com o código de acesso total no painel do estoque.")
+        except Exception:
+            pass
+        return {"ok": True, "token": _criar_sessao("admin", "dono"), "usuario": "admin", "papel": "dono"}
     if not codigo or not hmac.compare_digest(codigo.encode(), CODIGO_CONVIDADO.encode()):
         falhas += 1
         LOGIN_FALHAS[ip] = (falhas, agora + 600 if falhas >= 5 else 0.0)
