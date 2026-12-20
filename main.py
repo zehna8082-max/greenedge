@@ -1154,6 +1154,8 @@ class SincronizarMlLocalRequest(BaseModel):
 
 
 ULTIMA_ALTERACAO = 0.0
+POS_DEPLOY_ATE = 0.0      # janela em que a instância nova ainda espera o flush final da antiga
+REMOTO_TS_BASE = 0       # carimbo do backup do GitHub que esta instância adotou
 
 
 def _salvar_estoque_sync(dados: dict):
@@ -2548,6 +2550,8 @@ async def _restaurar_backup_na_partida():
             return
         local_vazio = (not isinstance(local_raw, dict)) or _total_itens_estoque(_normalizar_dados_estoque(dict(local_raw))) == 0
         ts_remoto = _ts_dados(raw) or 1
+        global REMOTO_TS_BASE
+        REMOTO_TS_BASE = ts_remoto
         ts_local = _ts_dados(local_raw)
         if local_vazio or ts_remoto > ts_local:
             if ESTOQUE_FILE.exists():
@@ -2694,10 +2698,24 @@ async def _restaurar_extras_na_partida():
 async def _backup_rapido_loop():
     """Sem Disk os dados só sobrevivem a deploys se estiverem no GitHub: ~45s depois de qualquer
     alteração, o estoque mais recente é gravado na branch de backup (sem disparar deploy)."""
+    global REMOTO_TS_BASE
     ultimo = 0.0
-    await asyncio.sleep(90)
     while True:
         try:
+            if time.time() < POS_DEPLOY_ATE:
+                # deploy sem parada: a instância antiga ainda grava o backup final depois que esta já subiu.
+                # Enquanto isso, só adota o que for mais novo no GitHub (e não sobrescreve nada).
+                txt = await _github_ler_backup()
+                if txt:
+                    raw = json.loads(txt)
+                    ts = _ts_dados(raw)
+                    if ts > REMOTO_TS_BASE and _total_itens_estoque(_normalizar_dados_estoque(dict(raw))) > 0:
+                        async with ESTOQUE_LOCK:
+                            _salvar_estoque_sync(raw)
+                        REMOTO_TS_BASE = ts
+                        print("[BACKUP] Adotado o backup final da instância anterior.", flush=True)
+                await asyncio.sleep(10)
+                continue
             if ULTIMA_ALTERACAO > ultimo and time.time() - ULTIMA_ALTERACAO >= 20:
                 ultimo = ULTIMA_ALTERACAO
                 await _fazer_backup_estoque(rapido=True)
@@ -2735,6 +2753,8 @@ async def _auto_sync_ml_loop():
 async def lifespan(app: FastAPI):
     global INICIALIZADO_EM
     INICIALIZADO_EM = time.time()
+    global POS_DEPLOY_ATE
+    POS_DEPLOY_ATE = time.time() + 150
     await _restaurar_extras_na_partida()
     async with ML_TOKEN_LOCK:
         ml = _carregar_ml_tokens_sync()
