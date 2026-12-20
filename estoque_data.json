@@ -2029,6 +2029,28 @@
       "ml_validado_v2": true,
       "recebo_ml": 139.35,
       "recebo_origem": "api"
+    },
+    {
+      "id": "canoas_1797729432889_99",
+      "nome": "Britânia 2 Em 1 1400w Bas1450a Azul Aspirador De Pó Vertical 127v",
+      "quantidade": 1,
+      "preco_compra": 69.0,
+      "preco_venda": null,
+      "taxa": null,
+      "preco_final": null,
+      "lucro": null,
+      "divisao": "ferramentas",
+      "bloco_planilha": "ferramentas",
+      "criado_em": 1797729432889,
+      "vendido_em": null,
+      "preco_medio_ml": 205.0,
+      "ganho_estimado_venda": 91.4,
+      "imagem_ml": "https://http2.mlstatic.com/D_864877-MLA117257778726_102026-O.jpg",
+      "ml_item_id": "MLB5742011705",
+      "ml_vinculo_manual": true,
+      "ml_validado_v2": true,
+      "recebo_ml": 155.4,
+      "recebo_origem": "api"
     }
   ],
   "mgo": [
@@ -3050,5 +3072,5 @@
     }
   ],
   "ml_vendas_desde": 1797708035971,
-  "atualizado_em": 1797729227697
+  "atualizado_em": 1797729432891
 }
