@@ -2054,6 +2054,28 @@
       "ml_validado_v2": true,
       "recebo_ml": 155.4,
       "recebo_origem": "api"
+    },
+    {
+      "id": "canoas_1797729865951_100",
+      "nome": "Aspirador Pó E Água Wap Gtw Inox 20 Com Soprador 1600w 160mbar 20 Litros Prata/preto 220v",
+      "quantidade": 1,
+      "preco_compra": 231.0,
+      "preco_venda": null,
+      "taxa": null,
+      "preco_final": null,
+      "lucro": null,
+      "divisao": "ferramentas",
+      "bloco_planilha": "ferramentas",
+      "criado_em": 1797729865951,
+      "vendido_em": null,
+      "preco_medio_ml": 420.0,
+      "ganho_estimado_venda": 118.6,
+      "imagem_ml": "https://http2.mlstatic.com/D_740769-MLA99494120192_112025-O.jpg",
+      "ml_item_id": "MLB8199059544",
+      "ml_vinculo_manual": true,
+      "ml_validado_v2": true,
+      "recebo_ml": 323.05,
+      "recebo_origem": "api"
     }
   ],
   "mgo": [
@@ -3081,5 +3103,5 @@
   "ml_orders_registrados": [
     "2000020344793782"
   ],
-  "atualizado_em": 1797729610753
+  "atualizado_em": 1797729865953
 }
