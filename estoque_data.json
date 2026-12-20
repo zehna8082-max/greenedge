@@ -1632,6 +1632,28 @@
       "ml_validado_v2": true,
       "recebo_ml": 269.65,
       "recebo_origem": "api"
+    },
+    {
+      "id": "canoas_1797737714797_76",
+      "nome": "Smart Tv Semp 50 Polegadas Led Full Hd S42r Roku Tv Wi-fi Dolby Audio Brilho Até 240 Nits 50s42r",
+      "quantidade": 1,
+      "preco_compra": 1515.0,
+      "preco_venda": null,
+      "taxa": null,
+      "preco_final": null,
+      "lucro": null,
+      "divisao": "cozinha",
+      "bloco_planilha": "cozinha",
+      "criado_em": 1797737714797,
+      "vendido_em": null,
+      "preco_medio_ml": 2222.0,
+      "ganho_estimado_venda": 420.36,
+      "imagem_ml": "https://http2.mlstatic.com/D_992243-MLA114682155582_082026-O.jpg",
+      "ml_item_id": "MLB8148955580",
+      "ml_vinculo_manual": true,
+      "ml_validado_v2": true,
+      "recebo_ml": 1885.63,
+      "recebo_origem": "api"
     }
   ],
   "mgo": [
@@ -2928,5 +2950,5 @@
     "2000020344793782",
     "2000020346768764"
   ],
-  "atualizado_em": 1797737516508
+  "atualizado_em": 1797737714805
 }
