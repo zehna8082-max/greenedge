@@ -1642,8 +1642,7 @@
       "taxa": null,
       "preco_final": null,
       "lucro": null,
-      "divisao": "cozinha",
-      "bloco_planilha": "cozinha",
+      "divisao": "tech",
       "criado_em": 1797737714797,
       "vendido_em": null,
       "preco_medio_ml": 2222.0,
@@ -1653,7 +1652,8 @@
       "ml_vinculo_manual": true,
       "ml_validado_v2": true,
       "recebo_ml": 1885.63,
-      "recebo_origem": "api"
+      "recebo_origem": "api",
+      "bloco_planilha": "tech"
     }
   ],
   "mgo": [
@@ -2949,5 +2949,5 @@
     "2000020344793782",
     "2000020346768764"
   ],
-  "atualizado_em": 1797743999850
+  "atualizado_em": 1797772114010
 }
