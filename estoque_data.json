@@ -2194,6 +2194,50 @@
       "ml_validado_v2": true,
       "recebo_ml": 208.75,
       "recebo_origem": "api"
+    },
+    {
+      "id": "canoas_1797732887730_106",
+      "nome": "Cafeteira Oster Iced Coffee 600 Ml Cinza 127v",
+      "quantidade": 1,
+      "preco_compra": 50.0,
+      "preco_venda": null,
+      "taxa": null,
+      "preco_final": null,
+      "lucro": null,
+      "divisao": "cozinha",
+      "bloco_planilha": "cozinha",
+      "criado_em": 1797732887730,
+      "vendido_em": null,
+      "preco_medio_ml": 95.0,
+      "ganho_estimado_venda": 13.6,
+      "imagem_ml": "https://http2.mlstatic.com/D_737872-MLA99950140455_112025-O.jpg",
+      "ml_item_id": "MLB5742023863",
+      "ml_vinculo_manual": true,
+      "ml_validado_v2": true,
+      "recebo_ml": 68.1,
+      "recebo_origem": "api"
+    },
+    {
+      "id": "canoas_1797732904697_107",
+      "nome": "Batedeira Planetária Turbo Power Plus Bbp760p Britânia Cor Preto Frequência 60 127v",
+      "quantidade": 1,
+      "preco_compra": 160.0,
+      "preco_venda": null,
+      "taxa": null,
+      "preco_final": null,
+      "lucro": null,
+      "divisao": "cozinha",
+      "bloco_planilha": "cozinha",
+      "criado_em": 1797732904697,
+      "vendido_em": null,
+      "preco_medio_ml": 250.0,
+      "ganho_estimado_venda": 40.0,
+      "imagem_ml": "https://http2.mlstatic.com/D_928407-MLA99503634490_112025-O.jpg",
+      "ml_item_id": "MLB5742040319",
+      "ml_vinculo_manual": true,
+      "ml_validado_v2": true,
+      "recebo_ml": 181.65,
+      "recebo_origem": "api"
     }
   ],
   "mgo": [
@@ -3221,5 +3265,5 @@
   "ml_orders_registrados": [
     "2000020344793782"
   ],
-  "atualizado_em": 1797732855600
+  "atualizado_em": 1797732904699
 }
