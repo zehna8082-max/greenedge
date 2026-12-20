@@ -2172,6 +2172,28 @@
       "ml_validado_v2": true,
       "recebo_ml": 79.5,
       "recebo_origem": "api"
+    },
+    {
+      "id": "canoas_1797732855597_105",
+      "nome": "Air Fryer Fritadeira Gaabor Inox Af65m01as 127v",
+      "quantidade": 1,
+      "preco_compra": 128.0,
+      "preco_venda": null,
+      "taxa": null,
+      "preco_final": null,
+      "lucro": null,
+      "divisao": "cozinha",
+      "bloco_planilha": "cozinha",
+      "criado_em": 1797732855597,
+      "vendido_em": null,
+      "preco_medio_ml": 290.0,
+      "ganho_estimado_venda": 107.2,
+      "imagem_ml": "https://http2.mlstatic.com/D_924473-MLA87774337938_072025-O.jpg",
+      "ml_item_id": "MLB8199233372",
+      "ml_vinculo_manual": true,
+      "ml_validado_v2": true,
+      "recebo_ml": 208.75,
+      "recebo_origem": "api"
     }
   ],
   "mgo": [
@@ -3199,5 +3221,5 @@
   "ml_orders_registrados": [
     "2000020344793782"
   ],
-  "atualizado_em": 1797732816199
+  "atualizado_em": 1797732855600
 }
