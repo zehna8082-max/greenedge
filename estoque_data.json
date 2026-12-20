@@ -1928,25 +1928,6 @@
       "ml_ultima_tentativa": 1797732141
     },
     {
-      "id": "mgo_1797733709976_14",
-      "nome": "Conjunto de Talheres 24 Peças em Aço Inoxidável POLISHED CUTTLERY SET",
-      "quantidade": 1,
-      "preco_compra": 25,
-      "preco_venda": null,
-      "taxa": null,
-      "preco_final": null,
-      "lucro": null,
-      "divisao": "cozinha",
-      "bloco_planilha": "cozinha",
-      "criado_em": 1797733709976,
-      "vendido_em": null,
-      "preco_medio_ml": null,
-      "ganho_estimado_venda": null,
-      "imagem_ml": null,
-      "ml_item_id": null,
-      "ml_ultima_tentativa": 1797732124
-    },
-    {
       "id": "mgo_1797734088552_15",
       "nome": "Conjunto de Talheres 24 Peças em Aço Inoxidável POLISHED CUTTLERY SET",
       "quantidade": 1,
@@ -2834,5 +2815,5 @@
   "ml_orders_registrados": [
     "2000020344793782"
   ],
-  "atualizado_em": 1797734088555
+  "atualizado_em": 1797734276018
 }
