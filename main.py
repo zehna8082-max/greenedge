@@ -2631,6 +2631,66 @@ async def _backup_loop():
         await asyncio.sleep(horas * 3600)
 
 
+EXTRAS_ULTIMO_HASH: dict = {}
+ARQ_AVISOS_GH = "ml_avisos_state.json"
+
+
+async def _gh_ler_arquivo(caminho: str) -> str | None:
+    if not (GITHUB_TOKEN and GITHUB_REPO):
+        return None
+    async with httpx.AsyncClient(timeout=25.0) as c:
+        r = await c.get(
+            f"https://api.github.com/repos/{GITHUB_REPO}/contents/{caminho}",
+            headers=_gh_headers(raw=True), params={"ref": GITHUB_BACKUP_BRANCH},
+        )
+        return r.text if r.status_code == 200 else None
+
+
+async def _gh_gravar_arquivo(caminho: str, conteudo: str, msg: str) -> int:
+    base = f"https://api.github.com/repos/{GITHUB_REPO}"
+    async with httpx.AsyncClient(timeout=30.0) as c:
+        rf = await c.get(f"{base}/contents/{caminho}", headers=_gh_headers(), params={"ref": GITHUB_BACKUP_BRANCH})
+        corpo = {"message": msg, "content": base64.b64encode(conteudo.encode("utf-8")).decode("ascii"), "branch": GITHUB_BACKUP_BRANCH}
+        if rf.status_code == 200:
+            corpo["sha"] = rf.json().get("sha")
+        rp = await c.put(f"{base}/contents/{caminho}", headers=_gh_headers(), json=corpo)
+        return rp.status_code
+
+
+async def _salvar_extras_github() -> dict:
+    """Sem Disk: o estado dos avisos (o que já foi notificado) também vai pro GitHub, só se mudou."""
+    res = {}
+    if not (GITHUB_TOKEN and GITHUB_REPO) or not AVISOS_STATE_FILE.exists():
+        return res
+    try:
+        txt = AVISOS_STATE_FILE.read_text(encoding="utf-8")
+        h = hashlib.sha256(txt.encode("utf-8")).hexdigest()
+        if EXTRAS_ULTIMO_HASH.get(ARQ_AVISOS_GH) != h:
+            st = await _gh_gravar_arquivo(ARQ_AVISOS_GH, txt, "backup automatico (estado dos avisos)")
+            res[ARQ_AVISOS_GH] = st
+            if st in (200, 201):
+                EXTRAS_ULTIMO_HASH[ARQ_AVISOS_GH] = h
+    except Exception as exc:
+        res[ARQ_AVISOS_GH] = f"erro: {exc}"
+    if res:
+        BACKUP_STATUS["extras"] = res
+    return res
+
+
+async def _restaurar_extras_na_partida():
+    if not (GITHUB_TOKEN and GITHUB_REPO) or AVISOS_STATE_FILE.exists():
+        return
+    try:
+        av = await _gh_ler_arquivo(ARQ_AVISOS_GH)
+        if av:
+            json.loads(av)
+            AVISOS_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            AVISOS_STATE_FILE.write_text(av, encoding="utf-8")
+            print("[BACKUP] Estado dos avisos restaurado do GitHub.", flush=True)
+    except Exception as exc:
+        print(f"[BACKUP] Falha ao restaurar estado dos avisos: {exc}", flush=True)
+
+
 async def _backup_rapido_loop():
     """Sem Disk os dados só sobrevivem a deploys se estiverem no GitHub: ~45s depois de qualquer
     alteração, o estoque mais recente é gravado na branch de backup (sem disparar deploy)."""
@@ -2638,9 +2698,10 @@ async def _backup_rapido_loop():
     await asyncio.sleep(90)
     while True:
         try:
-            if ULTIMA_ALTERACAO > ultimo and time.time() - ULTIMA_ALTERACAO >= 45:
+            if ULTIMA_ALTERACAO > ultimo and time.time() - ULTIMA_ALTERACAO >= 20:
                 ultimo = ULTIMA_ALTERACAO
                 await _fazer_backup_estoque(rapido=True)
+            await _salvar_extras_github()
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -2674,6 +2735,7 @@ async def _auto_sync_ml_loop():
 async def lifespan(app: FastAPI):
     global INICIALIZADO_EM
     INICIALIZADO_EM = time.time()
+    await _restaurar_extras_na_partida()
     async with ML_TOKEN_LOCK:
         ml = _carregar_ml_tokens_sync()
         if ml.get("access_token"):
@@ -2708,6 +2770,15 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        # deploy/reinício: grava no GitHub antes de morrer (sem Disk, é o que sobrevive)
+        try:
+            async def _flush():
+                if ULTIMA_ALTERACAO > 0:
+                    await _fazer_backup_estoque(rapido=True)
+                await _salvar_extras_github()
+            await asyncio.wait_for(_flush(), timeout=20)
+        except Exception as exc:
+            print(f"[BACKUP] flush final falhou: {exc}", flush=True)
         for t in tasks:
             t.cancel()
 
@@ -3517,7 +3588,7 @@ async def estoque_mini_app():
           document.getElementById("resumo-topo").textContent = `Próximos envios: ${lista.length} pendente(s)`;
           if (!lista.length) {
             const dg = d.diag || {};
-            box.innerHTML = `<div class="vazio">Nenhum envio pendente.<br><small>Pedidos lidos: ${dg.pedidos || 0} · status: ${esc(JSON.stringify(dg.status || {}))}${dg.erro_envio ? " · falhas: " + dg.erro_envio : ""}</small></div><button class="btn-sm" style="width:100%" onclick="renderEnvios(true)">Atualizar envios</button>`;
+            box.innerHTML = `<div class="vazio">Nenhum envio pendente.<br><small>Pedidos lidos: ${dg.pedidos || 0} · status: ${esc(JSON.stringify(dg.status || {}))}${dg.erro_envio ? " · falhas: " + dg.erro_envio : ""}${dg.erro_exemplo ? " · ex.: " + esc(dg.erro_exemplo) : ""}${dg.sem_envio ? " · sem envio: " + dg.sem_envio : ""}${dg.excecao ? " · erro: " + esc(dg.excecao) : ""}</small></div><button class="btn-sm" style="width:100%" onclick="renderEnvios(true)">Atualizar envios</button>`;
             return;
           }
           const agora = Date.now();
@@ -4640,53 +4711,67 @@ async def _listar_envios_ml(forcar: bool = False) -> dict:
         )
         if st != 200 or not isinstance(data, dict):
             if off == 0:
-                return {"ok": False, "error": f"ML respondeu {st} ao listar pedidos."}
+                return {"ok": False, "error": f"ML respondeu {st} ao listar pedidos: {str(data)[:160]}"}
             break
         lote = [o for o in (data.get("results") or []) if isinstance(o, dict)]
         pedidos += lote
         if len(lote) < 50:
             break
     hdr = {"X-Format-New": "true"}
-    diag = {"pedidos": len(pedidos), "sem_envio": 0, "erro_envio": 0, "status": {}}
-    envios = []
-    for o in pedidos:
+    diag = {"pedidos": len(pedidos), "sem_envio": 0, "erro_envio": 0, "status": {}, "erro_exemplo": None}
+    FINAIS = {"shipped", "delivered", "cancelled", "not_delivered", "returned", "lost", "closed", "failed"}
+    sem = asyncio.Semaphore(6)
+
+    async def tratar(o: dict):
         ship_id = (o.get("shipping") or {}).get("id")
         if not ship_id:
             diag["sem_envio"] += 1
-            continue
-        s_st, ship = await _ml_get_json(f"https://api.mercadolibre.com/shipments/{ship_id}", extra_headers=hdr)
-        await asyncio.sleep(0.1)
-        if s_st != 200 or not isinstance(ship, dict):
-            diag["erro_envio"] += 1
-            continue
-        status = str(ship.get("status") or "")
-        diag["status"][status] = diag["status"].get(status, 0) + 1
-        if status not in ("ready_to_ship", "pending", "handling"):
-            continue  # já despachado / entregue / cancelado
-        opt = ship.get("shipping_option") or {}
-        lead = ship.get("lead_time") or {}
-        limite = ((opt.get("estimated_handling_limit") or {}).get("date")
-                  or (lead.get("estimated_schedule_limit") or {}).get("date")
-                  or (lead.get("estimated_handling_limit") or {}).get("date"))
-        entrega = ((opt.get("estimated_delivery_final") or opt.get("estimated_delivery_time") or {}).get("date")
-                   or (lead.get("estimated_delivery_final") or lead.get("estimated_delivery_time") or {}).get("date"))
-        if not limite:
-            l_st, lt = await _ml_get_json(f"https://api.mercadolibre.com/shipments/{ship_id}/lead_time", extra_headers=hdr)
-            if l_st == 200 and isinstance(lt, dict):
-                limite = ((lt.get("estimated_handling_limit") or {}).get("date")
-                          or (lt.get("estimated_schedule_limit") or {}).get("date"))
-                entrega = entrega or (lt.get("estimated_delivery_final") or lt.get("estimated_delivery_time") or {}).get("date")
-        envios.append({
-            "pedido": o.get("id"),
-            "titulo": _titulo_pedido(o),
-            "mlb": _normalizar_mlb_id(str((((o.get("order_items") or [{}])[0]).get("item") or {}).get("id") or "")),
-            "status": status,
-            "substatus": ship.get("substatus"),
-            "tipo_logistica": ship.get("logistic_type") or ((ship.get("logistic") or {}).get("type") if isinstance(ship.get("logistic"), dict) else None),
-            "data_venda": o.get("date_created"),
-            "limite_envio": limite,
-            "entrega_estimada": entrega,
-        })
+            return None
+        async with sem:
+            s_st, ship = await _ml_get_json(f"https://api.mercadolibre.com/shipments/{ship_id}", extra_headers=hdr)
+            if s_st != 200 or not isinstance(ship, dict):
+                # tenta sem o cabeçalho de formato novo
+                s_st, ship = await _ml_get_json(f"https://api.mercadolibre.com/shipments/{ship_id}")
+            if s_st != 200 or not isinstance(ship, dict):
+                diag["erro_envio"] += 1
+                if not diag["erro_exemplo"]:
+                    diag["erro_exemplo"] = f"{s_st}: {str(ship)[:160]}"
+                return None
+            status = str(ship.get("status") or "")
+            diag["status"][status] = diag["status"].get(status, 0) + 1
+            if status in FINAIS:
+                return None  # já despachado / entregue / cancelado
+            opt = ship.get("shipping_option") or {}
+            lead = ship.get("lead_time") or {}
+            limite = ((opt.get("estimated_handling_limit") or {}).get("date")
+                      or (lead.get("estimated_schedule_limit") or {}).get("date")
+                      or (lead.get("estimated_handling_limit") or {}).get("date"))
+            entrega = ((opt.get("estimated_delivery_final") or opt.get("estimated_delivery_time") or {}).get("date")
+                       or (lead.get("estimated_delivery_final") or lead.get("estimated_delivery_time") or {}).get("date"))
+            if not limite:
+                l_st, lt = await _ml_get_json(f"https://api.mercadolibre.com/shipments/{ship_id}/lead_time", extra_headers=hdr)
+                if l_st == 200 and isinstance(lt, dict):
+                    limite = ((lt.get("estimated_handling_limit") or {}).get("date")
+                              or (lt.get("estimated_schedule_limit") or {}).get("date"))
+                    entrega = entrega or (lt.get("estimated_delivery_final") or lt.get("estimated_delivery_time") or {}).get("date")
+            logi = ship.get("logistic_type") or (ship.get("logistic") or {}).get("type") if isinstance(ship.get("logistic") or {}, dict) else ship.get("logistic_type")
+            return {
+                "pedido": o.get("id"),
+                "titulo": _titulo_pedido(o),
+                "mlb": _normalizar_mlb_id(str((((o.get("order_items") or [{}])[0]).get("item") or {}).get("id") or "")),
+                "status": status,
+                "substatus": ship.get("substatus"),
+                "tipo_logistica": logi,
+                "data_venda": o.get("date_created"),
+                "limite_envio": limite,
+                "entrega_estimada": entrega,
+            }
+
+    resultados = await asyncio.gather(*[tratar(o) for o in pedidos], return_exceptions=True)
+    envios = [r for r in resultados if isinstance(r, dict)]
+    erros = [r for r in resultados if isinstance(r, Exception)]
+    if erros:
+        diag["excecao"] = str(erros[0])[:200]
     envios.sort(key=lambda e: (e["limite_envio"] is None, str(e["limite_envio"] or "")))
     res = {"ok": True, "envios": envios, "diag": diag, "hoje": datetime.now(TZ_AVISOS).strftime("%Y-%m-%d")}
     ENVIOS_CACHE["t"] = time.time()
