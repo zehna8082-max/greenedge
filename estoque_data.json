@@ -1491,14 +1491,15 @@
       "bloco_planilha": "ferramentas",
       "criado_em": 1797733002722,
       "vendido_em": null,
-      "preco_medio_ml": 310.9,
-      "ganho_estimado_venda": 51.59,
+      "preco_medio_ml": 305.0,
+      "ganho_estimado_venda": 45.4,
       "imagem_ml": "https://http2.mlstatic.com/D_746691-MLA118789821329_102026-O.jpg",
       "ml_item_id": "MLB8199063370",
       "ml_vinculo_manual": true,
       "ml_validado_v2": true,
-      "recebo_ml": 244.25,
-      "recebo_origem": "api"
+      "recebo_ml": 239.0,
+      "recebo_origem": "api",
+      "ml_ultima_tentativa": 1797810502
     },
     {
       "id": "canoas_1797733236686_111",
@@ -3005,5 +3006,5 @@
     "2000020359302978",
     "2000020361373998"
   ],
-  "atualizado_em": 1797810060725
+  "atualizado_em": 1797810502333
 }
