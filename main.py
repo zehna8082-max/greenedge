@@ -3212,7 +3212,8 @@ async def estoque_mini_app():
       </div>
       <div class="status-msg" id="status-msg"></div>
       <div id="novos-anuncios"></div>
-      <div class="resumo-card" id="lucro-total"></div>
+      <div id="resumo-sem-estoque"></div>
+      <div id="lucro-total" style="display:none"></div>
 
       <div class="tabs">
         <button class="tab active" id="tab-canoas" onclick="selecionarGuia('canoas')">Canoas</button>
@@ -3288,7 +3289,6 @@ async def estoque_mini_app():
         </div>
       </div>
 
-      <div id="resumo-sem-estoque"></div>
       <div id="lista-itens"></div>
 
       <div class="overlay" id="login-overlay" style="display:flex;">
@@ -3480,7 +3480,6 @@ async def estoque_mini_app():
           document.getElementById("tab-mgo").classList.toggle("active", guia === "mgo");
           document.getElementById("tab-vendidos").classList.toggle("active", guia === "vendidos");
           document.getElementById("tab-envios").classList.toggle("active", guia === "envios");
-          document.getElementById("lucro-total").style.display = guia === "vendidos" ? "block" : "none";
           document.getElementById("card-add").style.display = (guia === "vendidos" || guia === "envios" || guia === "anuncios") ? "none" : "block";
           renderDivisoes();
           render();
