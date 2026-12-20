@@ -1704,7 +1704,7 @@
     {
       "id": "mgo_1797726068617_6",
       "nome": "HEPTA WORLD Ventilador de Mesa de Alta Potência de 40 cm, oscilação de 120° com temporizador",
-      "quantidade": 2,
+      "quantidade": 1,
       "preco_compra": 40.0,
       "preco_venda": null,
       "taxa": null,
@@ -2949,5 +2949,5 @@
     "2000020344793782",
     "2000020346768764"
   ],
-  "atualizado_em": 1797743650817
+  "atualizado_em": 1797743833101
 }
