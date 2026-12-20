@@ -1107,6 +1107,8 @@ class ReporEstoqueRequest(BaseModel):
 
 class AtualizarRegistroVendaRequest(BaseModel):
     venda_id: str
+    nome: str | None = None
+    preco_compra: float | None = None
     preco_venda: float | None = None
     taxa: float | None = None
     unidades: int | None = None
@@ -1132,6 +1134,7 @@ class AtualizarVendaItemRequest(BaseModel):
 class AtualizarItemEstoqueRequest(BaseModel):
     local: str
     item_id: str
+    nome: str | None = None
     quantidade: int | None = None
     preco_compra: float | None = None
     preco_medio_ml: float | None = None
@@ -1405,6 +1408,8 @@ async def _atualizar_item_estoque(dados_req: AtualizarItemEstoqueRequest) -> dic
                 if dados_req.imagem_ml is not None:
                     item["imagem_ml"] = _normalizar_url_imagem(dados_req.imagem_ml)
                     item["imagem_manual"] = bool(item["imagem_ml"])
+                if dados_req.nome is not None and dados_req.nome.strip():
+                    item["nome"] = dados_req.nome.strip()[:200]
                 if dados_req.divisao is not None and dados_req.divisao.strip():
                     item["divisao"] = dados_req.divisao.strip().lower()
                     item.pop("bloco_planilha", None)
@@ -2036,7 +2041,7 @@ def _titulo_pedido(o: dict) -> str:
     return " + ".join(partes) or "Produto"
 
 
-async def _registrar_venda_ml(o: dict, resultado: dict | None = None) -> list[str]:
+async def _registrar_venda_ml(o: dict, resultado: dict | None = None, baixar: bool = True) -> list[str]:
     """Venda detectada pela API do ML: baixa o estoque e grava em Vendidos com preço e taxa REAIS.
     Se você já tinha dado '-1 (venda)' à mão para esse item nos últimos 3 dias, esse registro é
     reescrito com os valores da API (sem baixar o estoque de novo)."""
@@ -2077,6 +2082,17 @@ async def _registrar_venda_ml(o: dict, resultado: dict | None = None) -> list[st
                     if int(cands[0].get("quantidade") or 0) > 0:
                         break
             if alvo is None:
+                # plano B: mesmo título (exato, sem acento/pontuação) quando o código não bate
+                tit = _norm_titulo_venda((oi.get("item") or {}).get("title"))
+                if tit:
+                    for loc in ("canoas", "mgo"):
+                        cands = [it for it in dados[loc] if _norm_titulo_venda(it.get("nome")) == tit]
+                        cands.sort(key=lambda it: int(it.get("quantidade") or 0), reverse=True)
+                        if cands:
+                            alvo, loc_alvo = cands[0], loc
+                            if int(cands[0].get("quantidade") or 0) > 0:
+                                break
+            if alvo is None:
                 notas.append(f"⚠️ Não achei {mlb or 'o anúncio'} no estoque, venda não registrada na guia Vendidos.")
                 if resultado is not None:
                     resultado["completo"] = False
@@ -2098,14 +2114,15 @@ async def _registrar_venda_ml(o: dict, resultado: dict | None = None) -> list[st
                 notas.append("🔁 Venda manual que você tinha lançado foi atualizada com os valores reais do ML.")
             else:
                 atual = int(alvo.get("quantidade") or 0)
-                alvo["quantidade"] = max(0, atual - qtd)
-                if alvo["quantidade"] == 0:
-                    alvo["vendido_em"] = agora_ms
+                if baixar:
+                    alvo["quantidade"] = max(0, atual - qtd)
+                    if alvo["quantidade"] == 0:
+                        alvo["vendido_em"] = agora_ms
                 rec = _nova_venda(loc_alvo, alvo, qtd, preco, taxa_un, False, taxa_site=site_un, taxa_envio=envio_un)
                 rec["api_order_id"] = oid
                 dados.setdefault("vendas", []).append(rec)
                 nome_loc = "Montenegro" if loc_alvo == "mgo" else "Canoas"
-                notas.append(f"📦 Estoque {nome_loc}: -{qtd} (restam {alvo['quantidade']})")
+                notas.append(f"📦 Estoque {nome_loc}: -{qtd} (restam {alvo['quantidade']})" if baixar else f"📦 Venda importada ({nome_loc}), estoque não alterado")
             _recalcular_valores_venda(alvo)
             _salvar_estoque_sync(dados)
             notas.append(
@@ -2113,6 +2130,39 @@ async def _registrar_venda_ml(o: dict, resultado: dict | None = None) -> list[st
                 f"| Lucro/un: {_brl(preco - taxa_un - float(alvo.get('preco_compra') or 0))}"
             )
     return notas
+
+
+def _norm_titulo_venda(t) -> str:
+    import unicodedata
+    t = unicodedata.normalize("NFKD", str(t or "")).encode("ascii", "ignore").decode("ascii").lower()
+    return " ".join(re.findall(r"[a-z0-9]+", t))
+
+
+async def _marcar_pedido_registrado(oid: str):
+    async with ESTOQUE_LOCK:
+        d = _carregar_estoque_sync()
+        lst = [str(x) for x in d.get("ml_orders_registrados", [])]
+        if oid not in lst:
+            lst.append(oid)
+        d["ml_orders_registrados"] = lst[-1000:]
+        _salvar_estoque_sync(d)
+
+
+async def _buscar_pedidos_ml(uid: str, paginas: int = 2) -> tuple[int, list]:
+    pedidos: list = []
+    st = 0
+    for pg in range(paginas):
+        st, data = await _ml_get_json(
+            "https://api.mercadolibre.com/orders/search",
+            params={"seller": uid, "sort": "date_desc", "limit": 50, "offset": pg * 50},
+        )
+        if st != 200 or not isinstance(data, dict):
+            break
+        lote = [o for o in (data.get("results") or []) if isinstance(o, dict)]
+        pedidos += lote
+        if len(lote) < 50:
+            break
+    return st, pedidos
 
 
 def _ms_pedido(o: dict) -> int | None:
@@ -3160,7 +3210,7 @@ async def estoque_mini_app():
         #lista-itens.modo-grade .acoes { flex-wrap: wrap; }
         #lista-itens.modo-grade .item-nome { font-size: 13px; }
         #lista-itens.modo-grade details.reg .venda-box { display: grid; }
-        .sw { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: #c3d4ca; cursor: pointer; user-select: none; }
+        .sw { margin-right: 16px; display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: #c3d4ca; cursor: pointer; user-select: none; }
         .sw input { display: none; }
         .sw-trilho { width: 38px; height: 22px; border-radius: 999px; background: #243029; border: 1px solid rgba(255, 255, 255, 0.18); position: relative; transition: background .2s, box-shadow .2s; }
         .sw-bola { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #9fb3a8; transition: left .2s, background .2s; }
@@ -3180,6 +3230,9 @@ async def estoque_mini_app():
         body.aura .lucro-ok { color: #a78bfa; }
         body.aura .sw { color: #c4b5fd; }
         body.aura #barra-fill { background: #8b5cf6 !important; }
+        @media (max-width: 600px) {
+          .sw { flex-basis: 100%; justify-content: flex-end; margin-right: 4px; margin-bottom: 8px; }
+        }
         .vazio {
           text-align: center;
           color: #8da397;
@@ -3566,6 +3619,10 @@ async def estoque_mini_app():
           const rRaw = document.getElementById(`rv-rec-${vid}`).value.trim().replace(",", ".");
           const uRaw = document.getElementById(`rv-un-${vid}`).value.trim();
           const body = { venda_id: vid };
+          const nomeEl = document.getElementById(`rv-nome-${vid}`);
+          const compraEl = document.getElementById(`rv-compra-${vid}`);
+          if (nomeEl && nomeEl.value.trim()) body.nome = nomeEl.value.trim();
+          if (compraEl && compraEl.value.trim() !== "" && !isNaN(parseFloat(compraEl.value.replace(",", ".")))) body.preco_compra = parseFloat(compraEl.value.replace(",", "."));
           if (vRaw !== "" && !isNaN(parseFloat(vRaw))) body.preco_venda = parseFloat(vRaw);
           if (rRaw !== "" && !isNaN(parseFloat(rRaw)) && body.preco_venda !== undefined) {
             body.taxa = Math.max(0, Math.round((body.preco_venda - parseFloat(rRaw)) * 100) / 100);
@@ -3590,8 +3647,8 @@ async def estoque_mini_app():
           await carregar();
         }
 
-        let visao = "lista";
-        try { visao = localStorage.getItem("visao") || "lista"; } catch (e) {}
+        let visao = "grade";
+        try { visao = localStorage.getItem("visao2") || "grade"; } catch (e) {}
 
         function atualizarBotaoVisao() {
           document.getElementById("btn-visao").textContent = visao === "grade" ? "☰ Lista" : "▦ Quadrinhos";
@@ -3599,7 +3656,7 @@ async def estoque_mini_app():
 
         function alternarVisao() {
           visao = visao === "grade" ? "lista" : "grade";
-          try { localStorage.setItem("visao", visao); } catch (e) {}
+          try { localStorage.setItem("visao2", visao); } catch (e) {}
           atualizarBotaoVisao();
           render();
         }
@@ -3614,6 +3671,26 @@ async def estoque_mini_app():
           return soData
             ? d.toLocaleDateString("pt-BR")
             : d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+        }
+
+        async function puxarVendasMl(dias) {
+          if (dias && !(await confirmar(`Importar as vendas dos últimos ${dias} dias que ainda não estão em Vendidos? O estoque NÃO é alterado.`, "Importar"))) return;
+          setStatus("Puxando vendas do ML...");
+          const r = await postJSON("/api/vendas/sincronizar", dias ? { dias } : {});
+          setStatus(r.ok ? `Pronto: ${r.data.novas} venda(s) nova(s) em Vendidos.` : (r.data.error || "Não consegui puxar."));
+          await carregar();
+        }
+
+        async function diagVendas() {
+          const box = document.getElementById("lista-itens");
+          box.innerHTML = '<div class="vazio">Conferindo com o ML...</div>';
+          try {
+            const r = await fetch("/api/vendas/diag");
+            const d = await r.json();
+            box.innerHTML = '<div class="linha">Situação de cada pedido recente (copie e mande pro Claude se precisar).</div><textarea readonly rows="18" style="width:100%;font-size:11px;background:#0b110e;color:#c3d4ca;border-radius:8px;padding:8px;">' + esc(JSON.stringify(d, null, 1)) + '</textarea><button class="btn-sm" style="width:100%;margin-top:8px" onclick="render()">Voltar</button>';
+          } catch (e) {
+            box.innerHTML = '<div class="vazio">Erro ao conferir.</div>';
+          }
         }
 
         async function diagEnvios() {
@@ -3700,12 +3777,16 @@ async def estoque_mini_app():
             const lista = ordenarLista(regs);
             const r = calcVendas(lista);
             document.getElementById("resumo-topo").textContent = `Vendidos: ${r.unidades} unidade(s) em ${lista.length} venda(s)`;
-            resumoBox.innerHTML = lista.length ? `
+            const barraVendas = `<div class="acoes" style="margin:0 0 8px;">
+                <button class="btn-sm" onclick="puxarVendasMl(0)">Puxar vendas do ML</button>
+                <button class="btn-sm" onclick="puxarVendasMl(7)">Importar 7 dias</button>
+                <button class="btn-sm" onclick="diagVendas()">Conferir</button></div>`;
+            resumoBox.innerHTML = barraVendas + (lista.length ? `
               <div class="resumo-card">
                 <div>Compra: <strong>${fmtBRL(r.compra)}</strong> · Vendido: <strong>${fmtBRL(r.receita)}</strong></div>
                 <div>Recebido: <strong>${fmtBRL(r.posTaxas)}</strong></div>
                 <div>Lucro total (este filtro): <strong class="${r.lucro >= 0 ? "lucro-ok" : "lucro-neg"}">${fmtBRL(r.lucro)}</strong></div>
-              </div>` : "";
+              </div>` : "");
             if (!lista.length) {
               box.innerHTML = '<div class="vazio">Nenhuma venda registrada neste filtro.</div>';
               return;
@@ -3732,7 +3813,7 @@ async def estoque_mini_app():
                         <div class="item-nome">${esc(g.nome)}</div>
                         <div class="qtd-badge zero">${uTot} un.</div>
                       </div>
-                      <div class="tag-div">${esc(obterDivisao(g))} · ${nomeLocal(g.local)} · ${data}</div>
+                      <div class="tag-div">${esc(obterDivisao(g))} · ${nomeLocal(g.local)}</div>
                     </div>
                   </div>
                   <div class="linha">Preço de compra: <strong>${fmtBRL(compraMedia)}</strong></div>
@@ -3901,11 +3982,20 @@ async def estoque_mini_app():
                 <div class="linha">Lucro: <span class="${ganhoClasse}">${ganhoReal !== null ? fmtBRL(ganhoReal) : "—"}</span></div>
                 ${boxes}
                 <details class="reg">
-                  <summary>✏️ Categoria / foto</summary>
-                  <select onchange="mudarCategoria('${guiaAtual}', '${item.id}', this.value)">
-                    ${categoriasLista(obterDivisao(item)).map((c) => `<option value="${esc(c)}" ${c === obterDivisao(item) ? "selected" : ""}>${esc(c)}</option>`).join("")}
-                  </select>
-                  <input type="file" accept="image/*" onchange="trocarFoto('${guiaAtual}', '${item.id}', this)" />
+                  <summary>Editar</summary>
+                  <div class="grid" id="ed-${item.id}">
+                    <input class="full" id="ed-nome-${item.id}" type="text" placeholder="Nome" value="${esc(item.nome)}" />
+                    <input id="ed-qtd-${item.id}" type="number" min="0" step="1" placeholder="Quantidade" value="${qtdNum}" />
+                    <input id="ed-compra-${item.id}" type="number" min="0" step="0.01" placeholder="Preço de compra" value="${item.preco_compra !== null && item.preco_compra !== undefined ? item.preco_compra : ""}" />
+                    ${porFora ? "" : `<input id="ed-venda-${item.id}" type="number" min="0" step="0.01" placeholder="Preço de venda (ML)" value="${mediaMl !== null ? mediaMl : ""}" />`}
+                    <input id="ed-rec-${item.id}" type="number" min="0" step="0.01" placeholder="${porFora ? "Valor a receber" : "Recebido"}" value="${recVal !== null ? recVal : ""}" />
+                    ${porFora ? "" : `<input class="full" id="ed-cod-${item.id}" type="text" placeholder="Código da venda" value="${esc(String(item.ml_item_id || "").replace("MLB", ""))}" />`}
+                    <select class="full" id="ed-cat-${item.id}">
+                      ${categoriasLista(obterDivisao(item)).map((c) => `<option value="${esc(c)}" ${c === obterDivisao(item) ? "selected" : ""}>${esc(c)}</option>`).join("")}
+                    </select>
+                    <input class="full" type="file" accept="image/*" onchange="trocarFoto('${guiaAtual}', '${item.id}', this)" />
+                    <button class="btn-add full" onclick="salvarEdicao('${guiaAtual}', '${item.id}', ${porFora})">Salvar alterações</button>
+                  </div>
                 </details>
                 <div class="acoes">
                   ${porFora ? "" : `<button class="btn-sm" onclick="baixarUm('${guiaAtual}', '${item.id}')">-1 (venda)</button>`}
@@ -4112,6 +4202,46 @@ async def estoque_mini_app():
           rd.readAsDataURL(f);
         }
 
+        async function salvarEdicao(loc, itemId, porFora) {
+          const it = (estoqueCache[loc] || []).find((x) => x.id === itemId);
+          if (!it) return;
+          const num = (id) => {
+            const el = document.getElementById(id);
+            if (!el || el.value.trim() === "") return null;
+            const n = parseFloat(el.value.replace(",", "."));
+            return isNaN(n) ? null : n;
+          };
+          const body = { local: loc, item_id: itemId };
+          const nome = document.getElementById(`ed-nome-${itemId}`).value.trim();
+          if (nome && nome !== it.nome) body.nome = nome;
+          const q = num(`ed-qtd-${itemId}`);
+          if (q !== null && Math.floor(q) !== Number(it.quantidade)) body.quantidade = Math.max(0, Math.floor(q));
+          const c = num(`ed-compra-${itemId}`);
+          if (c !== null && c !== Number(it.preco_compra)) body.preco_compra = c;
+          const rec = num(`ed-rec-${itemId}`);
+          if (rec !== null && rec > 0 && rec !== Number(it.recebo_ml)) {
+            body.recebo_ml = rec;
+            if (porFora) body.preco_medio_ml = rec;
+          }
+          if (!porFora) {
+            const v = num(`ed-venda-${itemId}`);
+            if (v !== null && v !== Number(it.preco_medio_ml)) body.preco_medio_ml = v;
+          }
+          let codigoMudou = false;
+          if (!porFora) {
+            const cod = document.getElementById(`ed-cod-${itemId}`).value.trim();
+            const atual = String(it.ml_item_id || "").replace("MLB", "");
+            if (cod !== atual) { body.ml_item_id = cod; codigoMudou = !!cod; }
+          }
+          const cat = document.getElementById(`ed-cat-${itemId}`).value;
+          if (cat && cat !== obterDivisao(it)) body.divisao = cat;
+          if (Object.keys(body).length <= 2) { setStatus("Nada para alterar."); return; }
+          const r = await postJSON("/api/estoque/atualizar-item", body);
+          setStatus(r.ok ? "Alterações salvas ✓" : (r.data.erro || r.data.error || "Não salvou."));
+          await carregar();
+          if (r.ok && codigoMudou) await buscarMlItem(loc, itemId);
+        }
+
         function categoriasLista(atual) {
           const base = ["tech", "cozinha", "ferramentas", "ventiladores", "sem categoria", "geral"];
           const extra = [];
@@ -4313,8 +4443,10 @@ async def estoque_mini_app():
           const data = v.vendido_em ? new Date(Number(v.vendido_em)).toLocaleDateString("pt-BR") : "";
           return `
             <div class="reg-linha">
-              <div class="linha">${data} · ${origem} · ${u} un. · Lucro: <span class="${cls}">${lucroTot !== null ? fmtBRL(lucroTot) : "—"}</span>${v.estimado ? " (estimado)" : ""}</div>
+              <div class="linha">${origem} · ${u} un. · Lucro: <span class="${cls}">${lucroTot !== null ? fmtBRL(lucroTot) : "—"}</span>${v.estimado ? " (estimado)" : ""}</div>
               <div class="venda-box">
+                <input id="rv-nome-${v.id}" onchange="salvarRegistroVenda('${v.id}', true)" type="text" placeholder="Nome" value="${esc(v.nome)}" />
+                <input id="rv-compra-${v.id}" onchange="salvarRegistroVenda('${v.id}', true)" type="number" step="0.01" placeholder="Preço de compra" value="${c}" />
                 <input id="rv-venda-${v.id}" onchange="salvarRegistroVenda('${v.id}', true)" type="number" step="0.01" placeholder="Venda (R$)" value="${pv !== null ? pv : ""}" />
                 <input id="rv-rec-${v.id}" onchange="salvarRegistroVenda('${v.id}', true)" type="number" step="0.01" placeholder="Recebido (R$)" value="${pv !== null ? (pv - tx).toFixed(2) : ""}" />
                 <input id="rv-un-${v.id}" onchange="salvarRegistroVenda('${v.id}', true)" type="number" min="1" step="1" placeholder="Un." value="${u}" />
@@ -4408,23 +4540,36 @@ def _validar_init_data(init_data: str) -> dict | None:
         return None
 
 
+SEGREDO_ALEATORIO = secrets.token_hex(32)
+
+
+def _segredo_sessao() -> bytes:
+    seed = os.getenv("SESSAO_SEGREDO", "").strip() or f"{ML_CLIENT_SECRET}|{TELEGRAM_BOT_TOKEN}"
+    if seed.strip("|") == "":
+        seed = SEGREDO_ALEATORIO
+    return hashlib.sha256(("sessao|" + seed).encode("utf-8")).digest()
+
+
 def _criar_sessao(usuario: str, papel: str) -> str:
-    agora = time.time()
-    for t in [t for t, v in SESSOES.items() if v["exp"] < agora]:
-        SESSOES.pop(t, None)
-    token = secrets.token_urlsafe(24)
-    SESSOES[token] = {"usuario": usuario, "papel": papel, "exp": agora + SESSAO_HORAS * 3600}
-    return token
+    """Token assinado (sem estado no servidor, sem prazo): vale até a pessoa fechar a página,
+    mesmo que o servidor reinicie ou haja deploy no meio."""
+    payload = base64.urlsafe_b64encode(json.dumps({"u": usuario, "p": papel, "t": int(time.time())}).encode("utf-8")).decode("ascii")
+    sig = hmac.new(_segredo_sessao(), payload.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{payload}.{sig}"
 
 
 def _sessao_valida(token: str | None) -> dict | None:
-    if not token:
+    if not token or "." not in token:
         return None
-    v = SESSOES.get(token)
-    if not v or v["exp"] < time.time():
-        SESSOES.pop(token, None)
+    payload, _, sig = token.partition(".")
+    esperado = hmac.new(_segredo_sessao(), payload.encode("ascii", "ignore"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, esperado):
         return None
-    return v
+    try:
+        d = json.loads(base64.urlsafe_b64decode(payload.encode("ascii")).decode("utf-8"))
+        return {"usuario": d["u"], "papel": d["p"], "exp": 0}
+    except Exception:
+        return None
 
 
 class LoginRequest(BaseModel):
@@ -4800,9 +4945,81 @@ async def post_vendas_atualizar(dados: AtualizarRegistroVendaRequest):
                     v.pop("taxa_envio", None)
                 if dados.unidades is not None and dados.unidades >= 1:
                     v["unidades"] = int(dados.unidades)
+                if dados.nome is not None and dados.nome.strip():
+                    v["nome"] = dados.nome.strip()[:200]
+                if dados.preco_compra is not None:
+                    v["preco_compra"] = round(float(dados.preco_compra), 2)
                 _salvar_estoque_sync(d)
                 return {"ok": True, "venda": v}
     return JSONResponse(status_code=404, content={"ok": False, "error": "Venda não encontrada."})
+
+
+@app.get("/api/vendas/diag")
+async def get_vendas_diag():
+    """Por que uma venda do ML apareceu (ou não) em Vendidos."""
+    uid = await _ml_user_id_avisos()
+    info = {"ml_autenticado": bool(uid), "avisos": AVISOS_STATUS, "telegram_configurado": bool(TELEGRAM_NOTIFY_CHAT_ID)}
+    if not uid:
+        return {"ok": False, "error": "ML sem autenticação (sem Disk o token se perde a cada deploy: autentique o ML de novo).", **info}
+    st, pedidos = await _buscar_pedidos_ml(uid, 1)
+    if not pedidos:
+        return {"ok": False, "error": f"ML respondeu {st} e nenhum pedido veio.", **info}
+    d = _carregar_estoque_sync()
+    desde = d.get("ml_vendas_desde")
+    regs = {str(x) for x in d.get("ml_orders_registrados", [])} | {str(v.get("api_order_id")) for v in d.get("vendas", []) if v.get("api_order_id")}
+    linhas = []
+    for o in pedidos[:25]:
+        oid = str(o.get("id"))
+        itens = [oi for oi in (o.get("order_items") or []) if isinstance(oi, dict)]
+        mlb = _normalizar_mlb_id(str(((itens[0] if itens else {}).get("item") or {}).get("id") or ""))
+        ms = _ms_pedido(o)
+        if str(o.get("status")) not in ("paid", "confirmed"):
+            motivo = f"não considerada (status {o.get('status')})"
+        elif oid in regs:
+            motivo = "já registrada em Vendidos"
+        elif desde is not None and ms is not None and ms < int(desde):
+            motivo = "anterior à ativação do registro automático (use 'Importar 7 dias')"
+        else:
+            achou = any(
+                (mlb and it.get("ml_item_id") == mlb) or _norm_titulo_venda(it.get("nome")) == _norm_titulo_venda(((itens[0] if itens else {}).get("item") or {}).get("title"))
+                for loc in ("canoas", "mgo") for it in d[loc]
+            )
+            motivo = "pronta para registrar no próximo ciclo (5 min)" if achou else f"SEM item no estoque com o código {mlb} (cadastre/vincule o código)"
+        linhas.append({"pedido": oid, "data": o.get("date_created"), "status": o.get("status"), "codigo": mlb,
+                       "titulo": _titulo_pedido(o), "situacao": motivo})
+    return {"ok": True, "registro_ativo_desde": desde, **info, "pedidos": linhas}
+
+
+class SincronizarVendasRequest(BaseModel):
+    dias: int | None = None
+
+
+@app.post("/api/vendas/sincronizar")
+async def post_vendas_sincronizar(dados: SincronizarVendasRequest):
+    """Puxa agora as vendas do ML para Vendidos. Com 'dias', importa também vendas antigas
+    (só grava em Vendidos, NÃO mexe no estoque)."""
+    uid = await _ml_user_id_avisos()
+    if not uid:
+        return {"ok": False, "error": "ML sem autenticação. Autentique o ML de novo."}
+    antes = len(_carregar_estoque_sync().get("vendas", []))
+    if dados.dias:
+        limite_ms = int(time.time() * 1000) - int(max(1, min(dados.dias, 60))) * 86400000
+        st, pedidos = await _buscar_pedidos_ml(uid, 2)
+        d0 = _carregar_estoque_sync()
+        regs = {str(x) for x in d0.get("ml_orders_registrados", [])} | {str(v.get("api_order_id")) for v in d0.get("vendas", []) if v.get("api_order_id")}
+        for o in reversed(pedidos):
+            oid = str(o.get("id"))
+            ms = _ms_pedido(o)
+            if str(o.get("status")) not in ("paid", "confirmed") or oid in regs or (ms is not None and ms < limite_ms):
+                continue
+            res: dict = {}
+            await _registrar_venda_ml(o, res, baixar=False)
+            if res.get("completo"):
+                await _marcar_pedido_registrado(oid)
+    else:
+        await _avisos_checar_vendas(_avisos_ler(), uid, TELEGRAM_NOTIFY_CHAT_ID or None)
+    depois = len(_carregar_estoque_sync().get("vendas", []))
+    return {"ok": True, "novas": depois - antes}
 
 
 @app.post("/api/vendas/desfazer")
