@@ -903,28 +903,6 @@
       "recebo_origem": "api"
     },
     {
-      "id": "canoas_1797649604011_95",
-      "nome": "Fritadeira Elétrica Air Fryer Pro Home 8l Digital Com Visor Preto 127v",
-      "quantidade": 2,
-      "preco_compra": 164,
-      "preco_venda": null,
-      "taxa": null,
-      "preco_final": null,
-      "lucro": null,
-      "divisao": "cozinha",
-      "bloco_planilha": "cozinha",
-      "criado_em": 1797649604011,
-      "vendido_em": null,
-      "preco_medio_ml": 399.0,
-      "ganho_estimado_venda": 167.12,
-      "imagem_ml": "https://http2.mlstatic.com/D_765466-MLA100050481195_122025-O.jpg",
-      "ml_item_id": "MLB8094130218",
-      "ml_vinculo_manual": true,
-      "ml_validado_v2": true,
-      "recebo_ml": 304.36,
-      "recebo_origem": "api"
-    },
-    {
       "id": "canoas_1797649624869_96",
       "nome": "Panificadora Multipane Branca Britânia Branco 127v",
       "quantidade": 1,
@@ -1632,6 +1610,28 @@
       "recebo_ml": 200.0,
       "recebo_origem": "manual",
       "por_fora": true
+    },
+    {
+      "id": "canoas_1797736281647_75",
+      "nome": "Fritadeira Elétrica Air Fryer Pro Home 8l Digital Com Visor Preto 127v",
+      "quantidade": 2,
+      "preco_compra": 164.0,
+      "preco_venda": null,
+      "taxa": null,
+      "preco_final": null,
+      "lucro": null,
+      "divisao": "cozinha",
+      "bloco_planilha": "cozinha",
+      "criado_em": 1797736281647,
+      "vendido_em": null,
+      "preco_medio_ml": 360.0,
+      "ganho_estimado_venda": 132.8,
+      "imagem_ml": "https://http2.mlstatic.com/D_765466-MLA100050481195_122025-O.jpg",
+      "ml_item_id": "MLB8094130218",
+      "ml_vinculo_manual": true,
+      "ml_validado_v2": true,
+      "recebo_ml": 269.65,
+      "recebo_origem": "api"
     }
   ],
   "mgo": [
@@ -2851,5 +2851,5 @@
   "ml_orders_registrados": [
     "2000020344793782"
   ],
-  "atualizado_em": 1797734797714
+  "atualizado_em": 1797736285781
 }
