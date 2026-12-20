@@ -2238,6 +2238,28 @@
       "ml_validado_v2": true,
       "recebo_ml": 181.65,
       "recebo_origem": "api"
+    },
+    {
+      "id": "canoas_1797732927173_108",
+      "nome": "Processador Amd Ryzen 7 5800x3d, 4.5ghz Turbo,cache 96mb Am4",
+      "quantidade": 1,
+      "preco_compra": 1720.0,
+      "preco_venda": null,
+      "taxa": null,
+      "preco_final": null,
+      "lucro": null,
+      "divisao": "tech",
+      "bloco_planilha": "tech",
+      "criado_em": 1797732927173,
+      "vendido_em": null,
+      "preco_medio_ml": 3100.0,
+      "ganho_estimado_venda": 988.0,
+      "imagem_ml": "https://http2.mlstatic.com/D_699392-MLA113258460830_072026-O.jpg",
+      "ml_item_id": "MLB5742080863",
+      "ml_vinculo_manual": true,
+      "ml_validado_v2": true,
+      "recebo_ml": 2675.35,
+      "recebo_origem": "api"
     }
   ],
   "mgo": [
@@ -3265,5 +3287,5 @@
   "ml_orders_registrados": [
     "2000020344793782"
   ],
-  "atualizado_em": 1797732904699
+  "atualizado_em": 1797732927176
 }
