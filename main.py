@@ -3588,7 +3588,7 @@ async def estoque_mini_app():
           document.getElementById("resumo-topo").textContent = `Próximos envios: ${lista.length} pendente(s)`;
           if (!lista.length) {
             const dg = d.diag || {};
-            box.innerHTML = `<div class="vazio">Nenhum envio pendente.<br><small>Pedidos lidos: ${dg.pedidos || 0} · status: ${esc(JSON.stringify(dg.status || {}))}${dg.erro_envio ? " · falhas: " + dg.erro_envio : ""}${dg.erro_exemplo ? " · ex.: " + esc(dg.erro_exemplo) : ""}${dg.sem_envio ? " · sem envio: " + dg.sem_envio : ""}${dg.excecao ? " · erro: " + esc(dg.excecao) : ""}</small></div><button class="btn-sm" style="width:100%" onclick="renderEnvios(true)">Atualizar envios</button>`;
+            box.innerHTML = `<div class="vazio">Nenhum envio pendente.<br><small>Pedidos lidos: ${dg.pedidos || 0} · status: ${esc(JSON.stringify(dg.status || {}))}${dg.erro_envio ? " · falhas: " + dg.erro_envio : ""}${dg.erro_exemplo ? " · ex.: " + esc(dg.erro_exemplo) : ""}${dg.sem_envio ? " · sem envio: " + dg.sem_envio : ""}${dg.sla_exemplo ? " · sla " + esc(dg.sla_exemplo) : ""}${dg.amostra_chaves ? " · campos " + esc(JSON.stringify(dg.amostra_chaves)) : ""}${dg.excecao ? " · erro: " + esc(dg.excecao) : ""}</small></div><button class="btn-sm" style="width:100%" onclick="renderEnvios(true)">Atualizar envios</button>`;
             return;
           }
           const agora = Date.now();
@@ -3615,6 +3615,10 @@ async def estoque_mini_app():
                 ${e.tipo_logistica ? `<div class="linha">Logística: ${e.tipo_logistica}</div>` : ""}
               </div>`;
           });
+          const dg2 = d.diag || {};
+          if (lista.some((e) => !e.limite_envio)) {
+            html += `<div class="linha"><small>Diagnóstico: ${dg2.sla_exemplo ? "sla " + esc(dg2.sla_exemplo) + " · " : ""}${dg2.amostra_chaves ? "campos " + esc(JSON.stringify(dg2.amostra_chaves)) : ""}</small></div>`;
+          }
           box.innerHTML = html;
         }
 
@@ -4695,6 +4699,25 @@ async def post_vendas_desfazer(dados: DesfazerVendaRequest):
 ENVIOS_CACHE: dict = {"t": 0.0, "dados": None}
 
 
+def _achar_data_limite(obj, _prof: int = 0) -> str | None:
+    """Procura, em qualquer lugar do JSON do envio, a data limite de despacho."""
+    if _prof > 5 or not isinstance(obj, (dict, list)):
+        return None
+    itens = obj.items() if isinstance(obj, dict) else enumerate(obj)
+    for k, v in itens:
+        ks = str(k).lower()
+        if ("handling_limit" in ks or "schedule_limit" in ks or ks in ("expected_date", "handling_date")) and v:
+            if isinstance(v, str):
+                return v
+            if isinstance(v, dict) and isinstance(v.get("date"), str):
+                return v["date"]
+    for v in (obj.values() if isinstance(obj, dict) else obj):
+        r = _achar_data_limite(v, _prof + 1)
+        if r:
+            return r
+    return None
+
+
 async def _listar_envios_ml(forcar: bool = False) -> dict:
     """Pedidos pagos que AINDA precisam ser despachados (o que o painel do ML chama de 'a enviar'),
     com o prazo de despacho de cada um."""
@@ -4749,11 +4772,23 @@ async def _listar_envios_ml(forcar: bool = False) -> dict:
             entrega = ((opt.get("estimated_delivery_final") or opt.get("estimated_delivery_time") or {}).get("date")
                        or (lead.get("estimated_delivery_final") or lead.get("estimated_delivery_time") or {}).get("date"))
             if not limite:
-                l_st, lt = await _ml_get_json(f"https://api.mercadolibre.com/shipments/{ship_id}/lead_time", extra_headers=hdr)
-                if l_st == 200 and isinstance(lt, dict):
-                    limite = ((lt.get("estimated_handling_limit") or {}).get("date")
-                              or (lt.get("estimated_schedule_limit") or {}).get("date"))
-                    entrega = entrega or (lt.get("estimated_delivery_final") or lt.get("estimated_delivery_time") or {}).get("date")
+                limite = _achar_data_limite(ship)
+            if not limite:
+                # prazo oficial de despacho (SLA do vendedor)
+                for url_f, h in ((f"https://api.mercadolibre.com/shipments/{ship_id}/sla", None),
+                                 (f"https://api.mercadolibre.com/shipments/{ship_id}/lead_time", hdr),
+                                 (f"https://api.mercadolibre.com/shipments/{ship_id}/lead_time", None)):
+                    l_st, lt = await _ml_get_json(url_f, extra_headers=h)
+                    if "sla" in url_f:
+                        diag["sla_exemplo"] = diag.get("sla_exemplo") or f"{l_st}: {str(lt)[:120]}"
+                    if l_st == 200 and isinstance(lt, dict):
+                        limite = (lt.get("expected_date") if "sla" in url_f else None) or _achar_data_limite(lt)
+                        if not entrega:
+                            entrega = (lt.get("estimated_delivery_final") or lt.get("estimated_delivery_time") or {}).get("date") if isinstance(lt.get("estimated_delivery_final") or lt.get("estimated_delivery_time"), dict) else None
+                        if limite:
+                            break
+            if not limite and not diag.get("amostra_chaves"):
+                diag["amostra_chaves"] = {"envio": sorted(ship.keys())[:40], "lead_time": sorted(lead.keys()), "opcao": sorted(opt.keys())}
             logi = ship.get("logistic_type") or (ship.get("logistic") or {}).get("type") if isinstance(ship.get("logistic") or {}, dict) else ship.get("logistic_type")
             return {
                 "pedido": o.get("id"),
