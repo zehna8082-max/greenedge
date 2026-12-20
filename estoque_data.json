@@ -419,7 +419,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797709187
+      "ml_ultima_tentativa": 1797730829
     },
     {
       "id": "canoas_1797364989379_28",
@@ -438,7 +438,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797709203
+      "ml_ultima_tentativa": 1797730830
     },
     {
       "id": "canoas_1797364989382_31",
@@ -457,7 +457,7 @@
       "ganho_estimado_venda": null,
       "imagem_ml": null,
       "ml_item_id": null,
-      "ml_ultima_tentativa": 1797709219
+      "ml_ultima_tentativa": 1797730838
     },
     {
       "id": "canoas_1797364989383_32",
@@ -3125,5 +3125,5 @@
   "ml_orders_registrados": [
     "2000020344793782"
   ],
-  "atualizado_em": 1797730106565
+  "atualizado_em": 1797730838528
 }
