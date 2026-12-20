@@ -1147,7 +1147,7 @@
     {
       "id": "canoas_1797651275723_108",
       "nome": "Sanduicheira Elétrica Cadence San400 Preta Preto 220v",
-      "quantidade": 7,
+      "quantidade": 6,
       "preco_compra": 37,
       "preco_venda": null,
       "taxa": null,
@@ -2943,6 +2943,21 @@
       "estimado": false,
       "vendido_em": 1797736893072,
       "origem": "local"
+    },
+    {
+      "id": "v_1a5d470783",
+      "local": "canoas",
+      "item_id": "canoas_1797651275723_108",
+      "nome": "Sanduicheira Elétrica Cadence San400 Preta Preto 220v",
+      "imagem_ml": "https://http2.mlstatic.com/D_633183-MLA99468751756_112025-O.jpg",
+      "ml_item_id": "MLB5699592087",
+      "divisao": "cozinha",
+      "unidades": 1,
+      "preco_compra": 37.0,
+      "preco_venda": 115.0,
+      "taxa": 29.8,
+      "estimado": true,
+      "vendido_em": 1797737979073
     }
   ],
   "ml_vendas_desde": 1797708035971,
@@ -2950,5 +2965,5 @@
     "2000020344793782",
     "2000020346768764"
   ],
-  "atualizado_em": 1797737714805
+  "atualizado_em": 1797737979073
 }
