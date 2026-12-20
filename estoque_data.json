@@ -2076,6 +2076,28 @@
       "ml_validado_v2": true,
       "recebo_ml": 323.05,
       "recebo_origem": "api"
+    },
+    {
+      "id": "canoas_1797730106563_101",
+      "nome": "Aspirador De Pó E Água Electrolux 1400w 12 Litros 5,9 Raio De Ação Compacto Potente Função Sopro Protetor Térmico Awd01 Preto/azul 127v",
+      "quantidade": 1,
+      "preco_compra": 143.0,
+      "preco_venda": null,
+      "taxa": null,
+      "preco_final": null,
+      "lucro": null,
+      "divisao": "ferramentas",
+      "bloco_planilha": "ferramentas",
+      "criado_em": 1797730106563,
+      "vendido_em": null,
+      "preco_medio_ml": 230.0,
+      "ganho_estimado_venda": 39.4,
+      "imagem_ml": "https://http2.mlstatic.com/D_977365-MLA112063523985_052026-O.jpg",
+      "ml_item_id": "MLB5742039427",
+      "ml_vinculo_manual": true,
+      "ml_validado_v2": true,
+      "recebo_ml": 135.35,
+      "recebo_origem": "api"
     }
   ],
   "mgo": [
@@ -3103,5 +3125,5 @@
   "ml_orders_registrados": [
     "2000020344793782"
   ],
-  "atualizado_em": 1797729865953
+  "atualizado_em": 1797730106565
 }
