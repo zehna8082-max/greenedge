@@ -2109,7 +2109,7 @@ async def _registrar_venda_ml(o: dict, resultado: dict | None = None) -> list[st
             _recalcular_valores_venda(alvo)
             _salvar_estoque_sync(dados)
             notas.append(
-                f"Vendido por {_brl(preco)} | Você recebe {_brl(preco - taxa_un)} "
+                f"Vendido por {_brl(preco)} | Recebido {_brl(preco - taxa_un)} "
                 f"| Lucro/un: {_brl(preco - taxa_un - float(alvo.get('preco_compra') or 0))}"
             )
     return notas
@@ -3195,13 +3195,12 @@ async def estoque_mini_app():
           <div class="sub" id="resumo-topo">Carregando...</div>
         </div>
         <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
-          <label class="sw" title="Tema roxo escuro (aura)">
+          <label class="sw" title="Tema">
             <input type="checkbox" id="sw-aura" onchange="aplicarAura(this.checked)" />
             <span class="sw-trilho"><span class="sw-bola"></span></span>
-            <span>Aura</span>
           </label>
-          <button class="btn-sync-all" id="btn-github" onclick="salvarNoGithub()">💾 Salvar</button>
-          <button class="btn-sync-all" onclick="document.getElementById('arq-restaurar').click()">♻️ Restaurar</button>
+          <button class="btn-sync-all" id="btn-github" onclick="salvarNoGithub()">Salvar</button>
+          <button class="btn-sync-all" onclick="document.getElementById('arq-restaurar').click()">Restaurar</button>
           <input type="file" id="arq-restaurar" accept=".json,application/json" style="display:none" onchange="restaurarBackup(this)" />
         </div>
       </div>
@@ -3533,20 +3532,6 @@ async def estoque_mini_app():
           renderDivisoes();
           selecionarGuia(guiaAtual);
           carregarNovosAnuncios();
-          avisoPersistencia();
-        }
-
-        let _persChecado = false;
-        async function avisoPersistencia() {
-          if (_persChecado) return;
-          _persChecado = true;
-          try {
-            const r = await fetch("/api/persistencia");
-            const d = await r.json();
-            if (d && d.estoque && !d.estoque.dentro_de_disk_persistente) {
-              setStatus("⚠️ O estoque NÃO está no Disk (/data): os dados somem a cada deploy. Ajuste ESTOQUE_FILE_PATH=/data/estoque_data.json no Render.");
-            }
-          } catch (e) {}
         }
 
         function nomeLocal(loc) { return loc === "mgo" ? "Montenegro" : "Canoas"; }
@@ -3753,7 +3738,7 @@ async def estoque_mini_app():
                   </div>
                   <div class="linha">Preço de compra: <strong>${fmtBRL(compraMedia)}</strong></div>
                   <div class="linha">Preço de venda${med}: <strong>${vendaMedia !== null ? fmtBRL(vendaMedia) : "—"}</strong></div>
-                  <div class="linha">Você recebe${med}: <strong>${recMedio !== null ? fmtBRL(recMedio) : "—"}</strong></div>
+                  <div class="linha">Recebido${med}: <strong>${recMedio !== null ? fmtBRL(recMedio) : "—"}</strong></div>
                   <div class="linha">Lucro por unidade: <span class="${cls}">${lucroUn !== null ? fmtBRL(lucroUn) : "—"}</span></div>
                   <div class="linha">Lucro total (${uTot} un.): <span class="${cls}">${uPreco ? fmtBRL(r.lucro) : "—"}</span></div>
                   <details class="reg">
@@ -3880,7 +3865,7 @@ async def estoque_mini_app():
             const linhasPreco = porFora ? `
                 <div class="linha">Valor a receber: <strong>${recVal !== null ? fmtBRL(recVal) : "—"}</strong></div>` : `
                 <div class="linha">Preço de venda (ML): <strong>${mediaMl !== null ? fmtBRL(mediaMl) : "—"}</strong></div>
-                <div class="linha">Você recebe: <strong>${recVal !== null ? fmtBRL(recVal) : "—"}</strong></div>`;
+                <div class="linha">Recebido: <strong>${recVal !== null ? fmtBRL(recVal) : "—"}</strong></div>`;
             const boxes = porFora ? `
                 <div class="vinculo-box">
                   <input id="rec-${item.id}" onchange="salvarRecebo('${guiaAtual}', '${item.id}', true)" type="number" step="0.01" placeholder="Valor a receber" value="${recVal !== null ? recVal : ""}" />
