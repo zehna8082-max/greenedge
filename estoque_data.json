@@ -2007,6 +2007,28 @@
       "recebo_ml": 120.0,
       "recebo_origem": "manual",
       "por_fora": true
+    },
+    {
+      "id": "canoas_1797729227695_98",
+      "nome": "Eucerin 3d Sérum Facial Anti-idade Firmador 30ml, Elasticity, Pele Madura, Hyaluron-filler, Ácido Hialurônico, Antirrugas",
+      "quantidade": 1,
+      "preco_compra": 55.0,
+      "preco_venda": null,
+      "taxa": null,
+      "preco_final": null,
+      "lucro": null,
+      "divisao": "geral",
+      "bloco_planilha": "geral",
+      "criado_em": 1797729227695,
+      "vendido_em": null,
+      "preco_medio_ml": 180.0,
+      "ganho_estimado_venda": 83.4,
+      "imagem_ml": "https://http2.mlstatic.com/D_765362-MLA112811703174_072026-O.jpg",
+      "ml_item_id": "MLB8199053780",
+      "ml_vinculo_manual": true,
+      "ml_validado_v2": true,
+      "recebo_ml": 139.35,
+      "recebo_origem": "api"
     }
   ],
   "mgo": [
@@ -3028,5 +3050,5 @@
     }
   ],
   "ml_vendas_desde": 1797708035971,
-  "atualizado_em": 1797726087856
+  "atualizado_em": 1797729227697
 }
