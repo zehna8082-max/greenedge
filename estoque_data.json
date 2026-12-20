@@ -2894,10 +2894,13 @@
       "divisao": "cozinha",
       "unidades": 1,
       "preco_compra": 37.0,
-      "preco_venda": 115.0,
-      "taxa": 29.8,
-      "estimado": true,
-      "vendido_em": 1797737979073
+      "preco_venda": 120.0,
+      "taxa": 32.65,
+      "estimado": false,
+      "vendido_em": 1797737979073,
+      "taxa_site": 13.2,
+      "taxa_envio": 19.45,
+      "api_order_id": "2000020361373998"
     },
     {
       "id": "v_a8daf4b69b",
@@ -2911,8 +2914,11 @@
       "preco_compra": 160.0,
       "preco_venda": 250.0,
       "taxa": 68.35,
-      "estimado": true,
-      "vendido_em": 1797782749719
+      "estimado": false,
+      "vendido_em": 1797782749719,
+      "taxa_site": 27.5,
+      "taxa_envio": 40.85,
+      "api_order_id": "2000020349932022"
     },
     {
       "id": "v_c41924e9bb",
@@ -2925,9 +2931,12 @@
       "unidades": 1,
       "preco_compra": 231.0,
       "preco_venda": 420.0,
-      "taxa": 96.95,
-      "estimado": true,
-      "vendido_em": 1797782758944
+      "taxa": 112.05,
+      "estimado": false,
+      "vendido_em": 1797782758944,
+      "taxa_site": 46.2,
+      "taxa_envio": 65.85,
+      "api_order_id": "2000020351950692"
     },
     {
       "id": "v_1749c99e03",
@@ -2941,8 +2950,11 @@
       "preco_compra": 155.0,
       "preco_venda": 305.0,
       "taxa": 60.6,
-      "estimado": true,
-      "vendido_em": 1797799619404
+      "estimado": false,
+      "vendido_em": 1797799619404,
+      "taxa_site": 33.55,
+      "taxa_envio": 27.05,
+      "api_order_id": "2000020359302978"
     },
     {
       "id": "v_0467b97a59",
@@ -2956,8 +2968,11 @@
       "preco_compra": 100.0,
       "preco_venda": 235.0,
       "taxa": 55.1,
-      "estimado": true,
-      "vendido_em": 1797802401860
+      "estimado": false,
+      "vendido_em": 1797802401860,
+      "taxa_site": 25.85,
+      "taxa_envio": 29.25,
+      "api_order_id": "2000020349274204"
     },
     {
       "id": "v_e0a1a35c87",
@@ -2971,14 +2986,23 @@
       "preco_compra": 65.0,
       "preco_venda": 115.0,
       "taxa": 35.5,
-      "estimado": true,
-      "vendido_em": 1797802420534
+      "estimado": false,
+      "vendido_em": 1797802420534,
+      "taxa_site": 12.65,
+      "taxa_envio": 22.85,
+      "api_order_id": "2000020350348636"
     }
   ],
   "ml_vendas_desde": 1797708035971,
   "ml_orders_registrados": [
     "2000020344793782",
-    "2000020346768764"
+    "2000020346768764",
+    "2000020349274204",
+    "2000020349932022",
+    "2000020350348636",
+    "2000020351950692",
+    "2000020359302978",
+    "2000020361373998"
   ],
-  "atualizado_em": 1797802420534
+  "atualizado_em": 1797809667062
 }
