@@ -1458,7 +1458,7 @@
     {
       "id": "canoas_1797732984552_109",
       "nome": "Serra Sabre Elétrica Wap Wf Sa01 220v",
-      "quantidade": 1,
+      "quantidade": 0,
       "preco_compra": 155.0,
       "preco_venda": null,
       "taxa": null,
@@ -1467,7 +1467,7 @@
       "divisao": "ferramentas",
       "bloco_planilha": "ferramentas",
       "criado_em": 1797732984552,
-      "vendido_em": null,
+      "vendido_em": 1797799619404,
       "preco_medio_ml": 305.0,
       "ganho_estimado_venda": 93.4,
       "imagem_ml": "https://http2.mlstatic.com/D_854885-MLA104226079684_012026-O.jpg",
@@ -2943,6 +2943,21 @@
       "taxa": 96.95,
       "estimado": true,
       "vendido_em": 1797782758944
+    },
+    {
+      "id": "v_1749c99e03",
+      "local": "canoas",
+      "item_id": "canoas_1797732984552_109",
+      "nome": "Serra Sabre Elétrica Wap Wf Sa01 220v",
+      "imagem_ml": "https://http2.mlstatic.com/D_854885-MLA104226079684_012026-O.jpg",
+      "ml_item_id": "MLB5742042185",
+      "divisao": "ferramentas",
+      "unidades": 1,
+      "preco_compra": 155.0,
+      "preco_venda": 305.0,
+      "taxa": 60.6,
+      "estimado": true,
+      "vendido_em": 1797799619404
     }
   ],
   "ml_vendas_desde": 1797708035971,
@@ -2950,5 +2965,5 @@
     "2000020344793782",
     "2000020346768764"
   ],
-  "atualizado_em": 1797782768347
+  "atualizado_em": 1797799619404
 }
