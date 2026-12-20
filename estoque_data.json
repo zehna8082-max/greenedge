@@ -947,28 +947,6 @@
       "recebo_origem": "api"
     },
     {
-      "id": "canoas_1797649722435_98",
-      "nome": "Batedeira Planetária Turbo Power Plus Bbp760p Britânia Preto 60 220v",
-      "quantidade": 1,
-      "preco_compra": 160,
-      "preco_venda": null,
-      "taxa": null,
-      "preco_final": null,
-      "lucro": null,
-      "divisao": "cozinha",
-      "bloco_planilha": "cozinha",
-      "criado_em": 1797649722435,
-      "vendido_em": null,
-      "preco_medio_ml": 450.0,
-      "ganho_estimado_venda": 216,
-      "imagem_ml": "https://http2.mlstatic.com/D_998111-MLA99496422734_112025-O.jpg",
-      "ml_item_id": "MLB7999581332",
-      "ml_vinculo_manual": true,
-      "ml_validado_v2": true,
-      "recebo_ml": 359.65,
-      "recebo_origem": "api"
-    },
-    {
       "id": "canoas_1797649735437_99",
       "nome": "Liquidificador Electrolux 1300w De Potência Com 3.2 Litros De Capacidade 12 Velocidades 6 Lâmina Triforce E Pés Antiderrapantes Ebl1300 - Preto 127v",
       "quantidade": 1,
@@ -2949,5 +2927,5 @@
     "2000020344793782",
     "2000020346768764"
   ],
-  "atualizado_em": 1797772114010
+  "atualizado_em": 1797773589841
 }
