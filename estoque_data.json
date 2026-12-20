@@ -1790,7 +1790,7 @@
     {
       "id": "canoas_1797649887816_102",
       "nome": "Projetor Vevshao A12 4k Full Hd 350 Ansi Wi-fi 6 Portátil Cinza-escuro 127/220v",
-      "quantidade": 2,
+      "quantidade": 1,
       "preco_compra": 268,
       "preco_venda": null,
       "taxa": null,
@@ -1922,7 +1922,7 @@
     {
       "id": "canoas_1797651751703_107",
       "nome": "Caixa Para Ferramentas Tramontina Master Sanfonada 43800/305 Vermelha 5 Gavetas Vermelho",
-      "quantidade": 8,
+      "quantidade": 3,
       "preco_compra": 28,
       "preco_venda": null,
       "taxa": null,
@@ -2904,8 +2904,83 @@
       "taxa": 41.15,
       "estimado": true,
       "vendido_em": 1797701262889
+    },
+    {
+      "id": "v_868ad219f0",
+      "local": "canoas",
+      "item_id": "canoas_1797651751703_107",
+      "nome": "Caixa Para Ferramentas Tramontina Master Sanfonada 43800/305 Vermelha 5 Gavetas Vermelho",
+      "imagem_ml": "https://http2.mlstatic.com/D_713154-MLA122177256470_122026-O.jpg",
+      "ml_item_id": "MLB5736337415",
+      "divisao": "geral",
+      "unidades": 1,
+      "preco_compra": 28.0,
+      "preco_venda": 100.0,
+      "taxa": 41.15,
+      "estimado": true,
+      "vendido_em": 1797725130220
+    },
+    {
+      "id": "v_6fd5b6ab8a",
+      "local": "canoas",
+      "item_id": "canoas_1797651751703_107",
+      "nome": "Caixa Para Ferramentas Tramontina Master Sanfonada 43800/305 Vermelha 5 Gavetas Vermelho",
+      "imagem_ml": "https://http2.mlstatic.com/D_713154-MLA122177256470_122026-O.jpg",
+      "ml_item_id": "MLB5736337415",
+      "divisao": "geral",
+      "unidades": 1,
+      "preco_compra": 28.0,
+      "preco_venda": 100.0,
+      "taxa": 41.15,
+      "estimado": true,
+      "vendido_em": 1797725131212
+    },
+    {
+      "id": "v_5b9a41d99f",
+      "local": "canoas",
+      "item_id": "canoas_1797651751703_107",
+      "nome": "Caixa Para Ferramentas Tramontina Master Sanfonada 43800/305 Vermelha 5 Gavetas Vermelho",
+      "imagem_ml": "https://http2.mlstatic.com/D_713154-MLA122177256470_122026-O.jpg",
+      "ml_item_id": "MLB5736337415",
+      "divisao": "geral",
+      "unidades": 1,
+      "preco_compra": 28.0,
+      "preco_venda": 100.0,
+      "taxa": 41.15,
+      "estimado": true,
+      "vendido_em": 1797725132063
+    },
+    {
+      "id": "v_94868ba8ef",
+      "local": "canoas",
+      "item_id": "canoas_1797651751703_107",
+      "nome": "Caixa Para Ferramentas Tramontina Master Sanfonada 43800/305 Vermelha 5 Gavetas Vermelho",
+      "imagem_ml": "https://http2.mlstatic.com/D_713154-MLA122177256470_122026-O.jpg",
+      "ml_item_id": "MLB5736337415",
+      "divisao": "geral",
+      "unidades": 1,
+      "preco_compra": 28.0,
+      "preco_venda": 100.0,
+      "taxa": 41.15,
+      "estimado": true,
+      "vendido_em": 1797725132881
+    },
+    {
+      "id": "v_632667571f",
+      "local": "canoas",
+      "item_id": "canoas_1797651751703_107",
+      "nome": "Caixa Para Ferramentas Tramontina Master Sanfonada 43800/305 Vermelha 5 Gavetas Vermelho",
+      "imagem_ml": "https://http2.mlstatic.com/D_713154-MLA122177256470_122026-O.jpg",
+      "ml_item_id": "MLB5736337415",
+      "divisao": "geral",
+      "unidades": 1,
+      "preco_compra": 28.0,
+      "preco_venda": 100.0,
+      "taxa": 41.15,
+      "estimado": true,
+      "vendido_em": 1797725133693
     }
   ],
   "ml_vendas_desde": 1797708035971,
-  "atualizado_em": 1797725036561
+  "atualizado_em": 1797725168222
 }
