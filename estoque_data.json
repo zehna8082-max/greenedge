@@ -2260,6 +2260,50 @@
       "ml_validado_v2": true,
       "recebo_ml": 2675.35,
       "recebo_origem": "api"
+    },
+    {
+      "id": "canoas_1797732984552_109",
+      "nome": "Serra Sabre Elétrica Wap Wf Sa01 220v",
+      "quantidade": 1,
+      "preco_compra": 155.0,
+      "preco_venda": null,
+      "taxa": null,
+      "preco_final": null,
+      "lucro": null,
+      "divisao": "ferramentas",
+      "bloco_planilha": "ferramentas",
+      "criado_em": 1797732984552,
+      "vendido_em": null,
+      "preco_medio_ml": 305.0,
+      "ganho_estimado_venda": 93.4,
+      "imagem_ml": "https://http2.mlstatic.com/D_854885-MLA104226079684_012026-O.jpg",
+      "ml_item_id": "MLB5742042185",
+      "ml_vinculo_manual": true,
+      "ml_validado_v2": true,
+      "recebo_ml": 244.4,
+      "recebo_origem": "api"
+    },
+    {
+      "id": "canoas_1797733002722_110",
+      "nome": "Lavadora De Alta Pressão Kärcher Domestica Compacta 19943820 Amarelo 127v",
+      "quantidade": 1,
+      "preco_compra": 202.0,
+      "preco_venda": null,
+      "taxa": null,
+      "preco_final": null,
+      "lucro": null,
+      "divisao": "ferramentas",
+      "bloco_planilha": "ferramentas",
+      "criado_em": 1797733002722,
+      "vendido_em": null,
+      "preco_medio_ml": 310.9,
+      "ganho_estimado_venda": 51.59,
+      "imagem_ml": "https://http2.mlstatic.com/D_746691-MLA118789821329_102026-O.jpg",
+      "ml_item_id": "MLB8199063370",
+      "ml_vinculo_manual": true,
+      "ml_validado_v2": true,
+      "recebo_ml": 244.25,
+      "recebo_origem": "api"
     }
   ],
   "mgo": [
@@ -3287,5 +3331,5 @@
   "ml_orders_registrados": [
     "2000020344793782"
   ],
-  "atualizado_em": 1797732927176
+  "atualizado_em": 1797733002724
 }
