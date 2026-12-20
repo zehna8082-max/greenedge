@@ -1135,6 +1135,7 @@ class AtualizarItemEstoqueRequest(BaseModel):
     quantidade: int | None = None
     preco_compra: float | None = None
     preco_medio_ml: float | None = None
+    divisao: str | None = None
     ganho_estimado_venda: float | None = None
     imagem_ml: str | None = None
     ml_item_id: str | None = None
@@ -1403,6 +1404,10 @@ async def _atualizar_item_estoque(dados_req: AtualizarItemEstoqueRequest) -> dic
                     item["ganho_estimado_venda"] = round(float(dados_req.ganho_estimado_venda), 2)
                 if dados_req.imagem_ml is not None:
                     item["imagem_ml"] = _normalizar_url_imagem(dados_req.imagem_ml)
+                    item["imagem_manual"] = bool(item["imagem_ml"])
+                if dados_req.divisao is not None and dados_req.divisao.strip():
+                    item["divisao"] = dados_req.divisao.strip().lower()
+                    item.pop("bloco_planilha", None)
                 if dados_req.recebo_ml is not None:
                     if float(dados_req.recebo_ml) > 0:
                         item["recebo_ml"] = round(float(dados_req.recebo_ml), 2)
@@ -1554,7 +1559,7 @@ async def _sincronizar_item_ml(local: str, item_id: str, forcar_catalogo: bool =
                 if consulta_ml.get("origem") in ("vinculo_mlb", "catalogo_ativo", "mercado_publico"):
                     item["preco_medio_ml"] = consulta_ml.get("preco_medio_ml")
                     item["ganho_estimado_venda"] = consulta_ml.get("ganho_estimado_venda")
-                    if consulta_ml.get("imagem_ml"):
+                    if consulta_ml.get("imagem_ml") and not item.get("imagem_manual"):
                         item["imagem_ml"] = consulta_ml.get("imagem_ml")
                 elif consulta_ml.get("origem") == "web":
                     if not item.get("imagem_ml") and consulta_ml.get("imagem_ml"):
@@ -3155,6 +3160,26 @@ async def estoque_mini_app():
         #lista-itens.modo-grade .acoes { flex-wrap: wrap; }
         #lista-itens.modo-grade .item-nome { font-size: 13px; }
         #lista-itens.modo-grade details.reg .venda-box { display: grid; }
+        .sw { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: #c3d4ca; cursor: pointer; user-select: none; }
+        .sw input { display: none; }
+        .sw-trilho { width: 38px; height: 22px; border-radius: 999px; background: #243029; border: 1px solid rgba(255, 255, 255, 0.18); position: relative; transition: background .2s, box-shadow .2s; }
+        .sw-bola { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #9fb3a8; transition: left .2s, background .2s; }
+        .sw input:checked + .sw-trilho { background: #2e1065; border-color: #7c3aed; box-shadow: 0 0 10px rgba(124, 58, 237, 0.6); }
+        .sw input:checked + .sw-trilho .sw-bola { left: 18px; background: #c4b5fd; }
+        body.aura { background: #0a0612; color: #ede9fe; }
+        body.aura .card, body.aura .item, body.aura .modal { background: #140b24; border-color: rgba(124, 58, 237, 0.28); box-shadow: 0 0 18px rgba(88, 28, 135, 0.22); }
+        body.aura .resumo-card { background: #170d2b; border-color: rgba(139, 92, 246, 0.4); box-shadow: 0 0 20px rgba(109, 40, 217, 0.2); }
+        body.aura .tab, body.aura .div-btn, body.aura .seg-btn { background: #140b24; border-color: rgba(124, 58, 237, 0.35); color: #b8a9d9; }
+        body.aura .tab.active { background: #6d28d9; border-color: #8b5cf6; color: #f5f3ff; box-shadow: 0 0 14px rgba(139, 92, 246, 0.55); }
+        body.aura .div-btn.active, body.aura .seg-btn.active { background: rgba(124, 58, 237, 0.28); color: #c4b5fd; border-color: #8b5cf6; }
+        body.aura .btn-sync-all { background: rgba(124, 58, 237, 0.2); border-color: rgba(139, 92, 246, 0.5); color: #c4b5fd; }
+        body.aura .btn-add { background: #7c3aed; color: #f5f3ff; box-shadow: 0 0 14px rgba(124, 58, 237, 0.45); }
+        body.aura .qtd-badge { background: rgba(124, 58, 237, 0.2); color: #c4b5fd; }
+        body.aura input, body.aura select, body.aura textarea { background: #0a0612; border-color: rgba(139, 92, 246, 0.3); color: #ede9fe; }
+        body.aura .btn-roxo { background: rgba(217, 70, 239, 0.18); border-color: rgba(217, 70, 239, 0.7); color: #f5d0fe; }
+        body.aura .lucro-ok { color: #a78bfa; }
+        body.aura .sw { color: #c4b5fd; }
+        body.aura #barra-fill { background: #8b5cf6 !important; }
         .vazio {
           text-align: center;
           color: #8da397;
@@ -3170,9 +3195,20 @@ async def estoque_mini_app():
           <div class="sub" id="resumo-topo">Carregando...</div>
         </div>
         <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+          <label class="sw" title="Tema roxo escuro (aura)">
+            <input type="checkbox" id="sw-aura" onchange="aplicarAura(this.checked)" />
+            <span class="sw-trilho"><span class="sw-bola"></span></span>
+            <span>Aura</span>
+          </label>
           <button class="btn-sync-all" id="btn-github" onclick="salvarNoGithub()">💾 Salvar</button>
           <button class="btn-sync-all" onclick="document.getElementById('arq-restaurar').click()">♻️ Restaurar</button>
           <input type="file" id="arq-restaurar" accept=".json,application/json" style="display:none" onchange="restaurarBackup(this)" />
+        </div>
+      </div>
+      <div id="barra-salvar" style="display:none; margin:6px 0 10px;">
+        <div style="font-size:12px; margin-bottom:4px;" id="barra-txt">Salvando... 0%</div>
+        <div style="height:10px; border-radius:999px; background:rgba(255,255,255,0.1); overflow:hidden;">
+          <div id="barra-fill" style="height:100%; width:0%; background:#10b981; transition:width .15s;"></div>
         </div>
       </div>
       <div class="status-msg" id="status-msg"></div>
@@ -3209,9 +3245,8 @@ async def estoque_mini_app():
             <button class="seg-btn" id="modo-fora" onclick="setModoAdd('fora')">Por fora (sem ML)</button>
           </div>
           <div class="grid" id="form-ml">
-            <input class="full" id="mlb-add" type="text" placeholder="Código da venda" oninput="atualizarPrecoMlCampo()" />
+            <input class="full" id="mlb-add" type="text" placeholder="Código da venda" />
             <input class="full" id="nome" type="text" placeholder="Nome (opcional)" />
-            <input class="full" id="preco-ml-add" type="number" min="0" step="0.01" placeholder="Preço no ML (R$)" />
             <input id="qtd" type="number" min="1" step="1" value="1" placeholder="Qtd" />
             <input id="preco" type="number" min="0" step="0.01" placeholder="Preço de compra" />
             <input class="full" id="ml-foto" type="file" accept="image/*" onchange="escolherFoto(this, 'ml-prev')" />
@@ -3285,6 +3320,14 @@ async def estoque_mini_app():
           window.Telegram.WebApp.ready();
           window.Telegram.WebApp.expand();
         }
+
+        function aplicarAura(on) {
+          document.body.classList.toggle("aura", !!on);
+          const sw = document.getElementById("sw-aura");
+          if (sw) sw.checked = !!on;
+          try { localStorage.setItem("tema_aura", on ? "1" : "0"); } catch (e) {}
+        }
+        try { aplicarAura(localStorage.getItem("tema_aura") === "1"); } catch (e) {}
 
         let SESSAO = null;   // só em memória: recarregar a página pede o código de novo
         let USUARIO = null;
@@ -3579,12 +3622,26 @@ async def estoque_mini_app():
 
         function fmtData(iso) {
           if (!iso) return "—";
+          const m = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(String(iso));
+          if (m) return `${m[3]}/${m[2]}/${m[1]}`;   // só data: não passa por fuso (evita "um dia antes")
           const d = new Date(iso);
           if (isNaN(d.getTime())) return String(iso);
           const soData = String(iso).length <= 10;
           return soData
             ? d.toLocaleDateString("pt-BR")
             : d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+        }
+
+        async function diagEnvios() {
+          const box = document.getElementById("lista-itens");
+          box.innerHTML = '<div class="vazio">Buscando dados crus do ML...</div>';
+          try {
+            const r = await fetch("/api/envios/raw?n=4");
+            const d = await r.json();
+            box.innerHTML = '<div class="linha">Copie tudo abaixo e mande pro Claude (sem dados pessoais).</div><textarea readonly rows="18" style="width:100%;font-size:11px;background:#0b110e;color:#c3d4ca;border-radius:8px;padding:8px;">' + esc(JSON.stringify(d, null, 1)) + '</textarea><button class="btn-sm" style="width:100%;margin-top:8px" onclick="renderEnvios(true)">Voltar</button>';
+          } catch (e) {
+            box.innerHTML = '<div class="vazio">Erro ao buscar.</div>';
+          }
         }
 
         async function renderEnvios(forcar) {
@@ -3613,13 +3670,13 @@ async def estoque_mini_app():
           }
           const agora = Date.now();
           const hojeStr = d.hoje || "";
-          let html = '<button class="btn-sm" style="width:100%;margin-bottom:10px" onclick="renderEnvios(true)">Atualizar envios</button>';
+          let html = '<div class="acoes"><button class="btn-sm" onclick="renderEnvios(true)">Atualizar envios</button><button class="btn-sm" onclick="diagEnvios()">Diagnóstico</button></div>';
           let dia = null;
           lista.forEach((e) => {
             const chave = e.limite_envio ? String(e.limite_envio).slice(0, 10) : "sem-data";
             if (chave !== dia) {
               dia = chave;
-              const titulo = chave === "sem-data" ? "Sem prazo informado"
+              const titulo = chave === "sem-data" ? "Sem data limite informada pelo ML"
                 : (chave <= hojeStr ? (chave < hojeStr ? "⏰ ATRASADO · era até " : "🔥 HOJE · despachar até ") : "📅 Despachar até ") + fmtData(chave);
               html += `<div class="resumo-card"><strong>${titulo}</strong></div>`;
             }
@@ -3630,7 +3687,8 @@ async def estoque_mini_app():
                 <div class="linha">Pedido #${e.pedido} · Status: <strong>${e.status}${e.substatus ? " / " + e.substatus : ""}</strong></div>
                 <div class="linha">Vendido em: <strong>${fmtData(e.data_venda)}</strong></div>
                 ${e.preco_compra !== null && e.preco_compra !== undefined ? `<div class="linha">Preço de compra: <strong>${fmtBRL(e.preco_compra)}</strong></div>` : ""}
-                <div class="linha">Despachar até: <strong>${fmtData(e.limite_envio)}</strong></div>
+                <div class="linha">Despachar até: <strong>${e.limite_envio ? fmtData(e.limite_envio) : "—"}</strong></div>
+                ${e.pode_antes ? '<div class="linha">↩️ <strong>Pode enviar antes</strong> — esse dia é só o limite</div>' : ""}
                 <div class="linha">Entrega estimada: <strong>${fmtData(e.entrega_estimada)}</strong></div>
                 ${e.tipo_logistica ? `<div class="linha">Logística: ${e.tipo_logistica}</div>` : ""}
               </div>`;
@@ -3858,6 +3916,13 @@ async def estoque_mini_app():
                 ${linhasPreco}
                 <div class="linha">Lucro: <span class="${ganhoClasse}">${ganhoReal !== null ? fmtBRL(ganhoReal) : "—"}</span></div>
                 ${boxes}
+                <details class="reg">
+                  <summary>✏️ Categoria / foto</summary>
+                  <select onchange="mudarCategoria('${guiaAtual}', '${item.id}', this.value)">
+                    ${categoriasLista(obterDivisao(item)).map((c) => `<option value="${esc(c)}" ${c === obterDivisao(item) ? "selected" : ""}>${esc(c)}</option>`).join("")}
+                  </select>
+                  <input type="file" accept="image/*" onchange="trocarFoto('${guiaAtual}', '${item.id}', this)" />
+                </details>
                 <div class="acoes">
                   ${porFora ? "" : `<button class="btn-sm" onclick="baixarUm('${guiaAtual}', '${item.id}')">-1 (venda)</button>`}
                   <button class="btn-sm" onclick="reporUm('${guiaAtual}', '${item.id}')">+1 estoque</button>
@@ -3874,23 +3939,40 @@ async def estoque_mini_app():
         }
 
         async function salvarNoGithub() {
-          if (!(await confirmar("Salvar o estoque atual no GitHub? (se o deploy automático do Render estiver ligado, ele reinicia por ~1-2 min)", "Salvar"))) return;
           const btn = document.getElementById("btn-github");
-          btn.disabled = true;
+          if (btn.disabled) return;
           const antes = btn.textContent;
+          const barra = document.getElementById("barra-salvar");
+          const fill = document.getElementById("barra-fill");
+          const txt = document.getElementById("barra-txt");
+          btn.disabled = true;
           btn.textContent = "Salvando...";
+          barra.style.display = "block";
+          let pct = 0;
+          const atualizar = () => { fill.style.width = pct + "%"; txt.textContent = "Salvando... " + Math.round(pct) + "%"; };
+          atualizar();
+          const timer = setInterval(() => { pct = Math.min(90, pct + (90 - pct) * 0.08 + 0.5); atualizar(); }, 150);
+          let ok = false;
+          let msg = "";
           try {
             const resp = await fetch("/api/github/salvar-estoque", { method: "POST" });
             const d = await resp.json();
-            setStatus(resp.ok && d.ok
-              ? `Salvo no GitHub: ${d.arquivo} (branch ${d.branch}).`
-              : "Não salvou: " + (d.error || "erro desconhecido"));
+            ok = resp.ok && d.ok;
+            msg = ok ? `Salvo no GitHub: ${d.arquivo} (branch ${d.branch}).` : "Não salvou: " + (d.error || "erro desconhecido");
           } catch (e) {
-            setStatus("Erro de rede ao salvar no GitHub.");
-          } finally {
+            msg = "Erro de rede ao salvar no GitHub.";
+          }
+          clearInterval(timer);
+          if (ok) { pct = 100; atualizar(); txt.textContent = "Salvo 100%"; }
+          else { txt.textContent = "Falhou"; fill.style.background = "#ef4444"; }
+          setStatus(msg);
+          setTimeout(() => {
+            barra.style.display = "none";
+            fill.style.background = "";
+            fill.style.width = "0%";
             btn.disabled = false;
             btn.textContent = antes;
-          }
+          }, ok ? 1200 : 2500);
         }
 
         async function restaurarBackup(input) {
@@ -4005,14 +4087,6 @@ async def estoque_mini_app():
           document.getElementById("form-fora").style.display = m === "fora" ? "grid" : "none";
         }
 
-        function atualizarPrecoMlCampo() {
-          const tem = document.getElementById("mlb-add").value.trim() !== "";
-          const c = document.getElementById("preco-ml-add");
-          c.disabled = tem;
-          c.placeholder = tem ? "Preço no ML (puxa automático)" : "Preço no ML (R$)";
-          if (tem) c.value = "";
-        }
-
         function atualizarLucroPF() {
           const pago = parseFloat((document.getElementById("pf-pago").value || "").replace(",", "."));
           const rec = parseFloat((document.getElementById("pf-receber").value || "").replace(",", "."));
@@ -4054,12 +4128,66 @@ async def estoque_mini_app():
           rd.readAsDataURL(f);
         }
 
+        function categoriasLista(atual) {
+          const base = ["tech", "cozinha", "ferramentas", "ventiladores", "sem categoria", "geral"];
+          const extra = [];
+          ["canoas", "mgo"].forEach((l) => (estoqueCache[l] || []).forEach((it) => extra.push(obterDivisao(it))));
+          const todas = Array.from(new Set(base.concat(extra, [atual]))).filter(Boolean);
+          return todas;
+        }
+
+        async function mudarCategoria(loc, itemId, valor) {
+          const r = await postJSON("/api/estoque/atualizar-item", { local: loc, item_id: itemId, divisao: valor });
+          setStatus(r.ok ? "Categoria alterada ✓" : (r.data.erro || r.data.error || "Não alterou."));
+          await carregar();
+        }
+
+        function reduzirImagem(file) {
+          return new Promise((resolve) => {
+            const rd = new FileReader();
+            rd.onload = () => {
+              const img = new Image();
+              img.onload = () => {
+                const gerar = (max, q) => {
+                  const k = Math.min(1, max / Math.max(img.width, img.height));
+                  const cv = document.createElement("canvas");
+                  cv.width = Math.max(1, Math.round(img.width * k));
+                  cv.height = Math.max(1, Math.round(img.height * k));
+                  const cx = cv.getContext("2d");
+                  cx.fillStyle = "#ffffff";
+                  cx.fillRect(0, 0, cv.width, cv.height);
+                  cx.drawImage(img, 0, 0, cv.width, cv.height);
+                  return cv.toDataURL("image/jpeg", q);
+                };
+                let url = gerar(560, 0.8);
+                if (url.length > 380000) url = gerar(380, 0.55);
+                resolve(url);
+              };
+              img.onerror = () => resolve(null);
+              img.src = rd.result;
+            };
+            rd.onerror = () => resolve(null);
+            rd.readAsDataURL(file);
+          });
+        }
+
+        async function trocarFoto(loc, itemId, input) {
+          const f = input.files && input.files[0];
+          input.value = "";
+          if (!f) return;
+          setStatus("Enviando foto...");
+          const url = await reduzirImagem(f);
+          if (!url) { setStatus("Não consegui ler a imagem."); return; }
+          const r = await postJSON("/api/estoque/atualizar-item", { local: loc, item_id: itemId, imagem_ml: url });
+          setStatus(r.ok ? "Foto salva ✓" : (r.data.erro || r.data.error || "Não salvou a foto."));
+          await carregar();
+        }
+
         function usarNoCadastro(codigo) {
           selecionarGuia(ultimaGuiaLocal);
           abrirAdd();
           setModoAdd("ml");
           document.getElementById("mlb-add").value = codigo;
-          atualizarPrecoMlCampo();
           document.getElementById("card-add").scrollIntoView({ behavior: "smooth", block: "start" });
         }
 
@@ -4107,7 +4235,6 @@ async def estoque_mini_app():
             const quantidade = parseInt(document.getElementById("qtd").value || "1", 10);
             const preco_compra = parseFloat((document.getElementById("preco").value || "0").replace(",", "."));
             const ml_item_id = document.getElementById("mlb-add").value.trim() || null;
-            const pmRaw = parseFloat((document.getElementById("preco-ml-add").value || "").replace(",", "."));
             if ((!nome && !ml_item_id) || isNaN(preco_compra)) {
               setStatus("Informe o código da venda (ou o nome) e o preço de compra.");
               return;
@@ -4116,19 +4243,18 @@ async def estoque_mini_app():
               local: document.getElementById("local-select").value, nome,
               quantidade: isNaN(quantidade) ? 1 : quantidade, preco_compra,
               divisao: document.getElementById("divisao-select").value, ml_item_id,
-              preco_ml: (!ml_item_id && !isNaN(pmRaw)) ? pmRaw : null,
+              preco_ml: null,
               imagem: fotoPF
             };
           }
           const r = await postJSON("/api/estoque", body);
           if (!r.ok) { setStatus(r.data.error || r.data.erro || "Não consegui adicionar o item."); return; }
-          ["nome", "preco", "mlb-add", "preco-ml-add", "pf-nome", "pf-pago", "pf-receber", "pf-foto", "ml-foto"].forEach((i) => { document.getElementById(i).value = ""; });
+          ["nome", "preco", "mlb-add", "pf-nome", "pf-pago", "pf-receber", "pf-foto", "ml-foto"].forEach((i) => { document.getElementById(i).value = ""; });
           document.getElementById("qtd").value = "1";
           document.getElementById("pf-qtd").value = "1";
           document.getElementById("pf-prev").style.display = "none";
           document.getElementById("ml-prev").style.display = "none";
           fotoPF = null;
-          atualizarPrecoMlCampo();
           atualizarLucroPF();
           document.getElementById("add-painel").style.display = "none";
           document.getElementById("btn-add-toggle").textContent = "➕ Adicionar item";
@@ -4719,14 +4845,25 @@ async def post_vendas_desfazer(dados: DesfazerVendaRequest):
 ENVIOS_CACHE: dict = {"t": 0.0, "dados": None}
 
 
+def _data_br(txt) -> str | None:
+    """Converte a data do ML para YYYY-MM-DD no horário de Brasília (sem deslocar o dia)."""
+    if not txt or not isinstance(txt, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(txt.replace("Z", "+00:00"))
+        if dt.tzinfo is not None:
+            dt = dt.astimezone(TZ_AVISOS)
+        return dt.strftime("%Y-%m-%d")
+    except Exception:
+        return txt[:10] if re.match(r"\d{4}-\d{2}-\d{2}", txt) else None
+
+
 def _achar_data_limite(obj, _prof: int = 0) -> str | None:
-    """Procura, em qualquer lugar do JSON do envio, a data limite de despacho."""
     if _prof > 5 or not isinstance(obj, (dict, list)):
         return None
-    itens = obj.items() if isinstance(obj, dict) else enumerate(obj)
-    for k, v in itens:
+    for k, v in (obj.items() if isinstance(obj, dict) else enumerate(obj)):
         ks = str(k).lower()
-        if ("handling_limit" in ks or "schedule_limit" in ks or ks in ("expected_date", "handling_date")) and v:
+        if ("handling_limit" in ks or "schedule_limit" in ks) and v:
             if isinstance(v, str):
                 return v
             if isinstance(v, dict) and isinstance(v.get("date"), str):
@@ -4736,6 +4873,18 @@ def _achar_data_limite(obj, _prof: int = 0) -> str | None:
         if r:
             return r
     return None
+
+
+def _limpar_envio_diag(obj, prof: int = 0):
+    """Tira dados pessoais (endereço, comprador, telefone...) antes de mostrar o JSON cru do envio."""
+    bloqueadas = ("address", "receiver", "sender", "comment", "tracking", "buyer", "phone", "email", "document", "identification", "cpf")
+    if prof > 6:
+        return "..."
+    if isinstance(obj, dict):
+        return {k: _limpar_envio_diag(v, prof + 1) for k, v in obj.items() if not any(b in str(k).lower() for b in bloqueadas)}
+    if isinstance(obj, list):
+        return [_limpar_envio_diag(v, prof + 1) for v in obj[:10]]
+    return obj
 
 
 async def _listar_envios_ml(forcar: bool = False) -> dict:
@@ -4787,26 +4936,21 @@ async def _listar_envios_ml(forcar: bool = False) -> dict:
             opt = ship.get("shipping_option") or {}
             lead = ship.get("lead_time") or {}
             limite = ((opt.get("estimated_handling_limit") or {}).get("date")
-                      or (lead.get("estimated_schedule_limit") or {}).get("date")
                       or (lead.get("estimated_handling_limit") or {}).get("date"))
             entrega = ((opt.get("estimated_delivery_final") or opt.get("estimated_delivery_time") or {}).get("date")
                        or (lead.get("estimated_delivery_final") or lead.get("estimated_delivery_time") or {}).get("date"))
+            fonte = "handling_limit" if limite else None
             if not limite:
-                limite = _achar_data_limite(ship)
+                # prazo oficial de despacho (SLA do vendedor). Pedidos "despache quando quiser" não têm prazo
+                # aqui e ficam sem data (não invento um dia).
+                l_st, lt = await _ml_get_json(f"https://api.mercadolibre.com/shipments/{ship_id}/sla")
+                diag["sla_exemplo"] = diag.get("sla_exemplo") or f"{l_st}: {str(lt)[:120]}"
+                if l_st == 200 and isinstance(lt, dict) and lt.get("expected_date"):
+                    limite = lt.get("expected_date")
+                    fonte = "sla"
             if not limite:
-                # prazo oficial de despacho (SLA do vendedor)
-                for url_f, h in ((f"https://api.mercadolibre.com/shipments/{ship_id}/sla", None),
-                                 (f"https://api.mercadolibre.com/shipments/{ship_id}/lead_time", hdr),
-                                 (f"https://api.mercadolibre.com/shipments/{ship_id}/lead_time", None)):
-                    l_st, lt = await _ml_get_json(url_f, extra_headers=h)
-                    if "sla" in url_f:
-                        diag["sla_exemplo"] = diag.get("sla_exemplo") or f"{l_st}: {str(lt)[:120]}"
-                    if l_st == 200 and isinstance(lt, dict):
-                        limite = (lt.get("expected_date") if "sla" in url_f else None) or _achar_data_limite(lt)
-                        if not entrega:
-                            entrega = (lt.get("estimated_delivery_final") or lt.get("estimated_delivery_time") or {}).get("date") if isinstance(lt.get("estimated_delivery_final") or lt.get("estimated_delivery_time"), dict) else None
-                        if limite:
-                            break
+                limite = (lead.get("estimated_schedule_limit") or {}).get("date") or _achar_data_limite(ship)
+                fonte = "aproximada" if limite else None
             if not limite and not diag.get("amostra_chaves"):
                 diag["amostra_chaves"] = {"envio": sorted(ship.keys())[:40], "lead_time": sorted(lead.keys()), "opcao": sorted(opt.keys())}
             logi = ship.get("logistic_type") or (ship.get("logistic") or {}).get("type") if isinstance(ship.get("logistic") or {}, dict) else ship.get("logistic_type")
@@ -4818,8 +4962,10 @@ async def _listar_envios_ml(forcar: bool = False) -> dict:
                 "substatus": ship.get("substatus"),
                 "tipo_logistica": logi,
                 "data_venda": o.get("date_created"),
-                "limite_envio": limite,
-                "entrega_estimada": entrega,
+                "limite_envio": _data_br(limite),
+                "fonte_prazo": fonte,
+                "pode_antes": bool(limite) and (fonte != "handling_limit" or str(logi or "") in ("xd_drop_off", "drop_off", "cross_docking_drop_off")),
+                "entrega_estimada": _data_br(entrega),
             }
 
     resultados = await asyncio.gather(*[tratar(o) for o in pedidos], return_exceptions=True)
@@ -4848,6 +4994,31 @@ async def get_envios(forcar: bool = False):
                 compra.setdefault(it["ml_item_id"], it.get("preco_compra"))
     return {"ok": True, "hoje": res.get("hoje"), "diag": res.get("diag"),
             "envios": [dict(e, preco_compra=compra.get(e.get("mlb"))) for e in res["envios"]]}
+
+
+@app.get("/api/envios/raw")
+async def get_envios_raw(n: int = 4):
+    """JSON cru (sem dados pessoais) dos primeiros envios a despachar, para conferir de onde vem cada data."""
+    uid = await _ml_user_id_avisos()
+    if not uid:
+        return {"ok": False, "error": "ML sem autenticação."}
+    st, data = await _ml_get_json("https://api.mercadolibre.com/orders/search",
+                                  params={"seller": uid, "order.status": "paid", "sort": "date_desc", "limit": 30})
+    out = []
+    for o in (data.get("results") or [] if isinstance(data, dict) else []):
+        sid = (o.get("shipping") or {}).get("id")
+        if not sid:
+            continue
+        s_st, ship = await _ml_get_json(f"https://api.mercadolibre.com/shipments/{sid}", extra_headers={"X-Format-New": "true"})
+        if s_st != 200 or not isinstance(ship, dict) or str(ship.get("status")) in ("shipped", "delivered", "cancelled", "not_delivered", "returned"):
+            continue
+        a_st, sla = await _ml_get_json(f"https://api.mercadolibre.com/shipments/{sid}/sla")
+        l_st, lt = await _ml_get_json(f"https://api.mercadolibre.com/shipments/{sid}/lead_time", extra_headers={"X-Format-New": "true"})
+        out.append({"titulo": _titulo_pedido(o), "envio": _limpar_envio_diag(ship),
+                    "sla": [a_st, _limpar_envio_diag(sla)], "lead_time": [l_st, _limpar_envio_diag(lt)]})
+        if len(out) >= max(1, min(n, 8)):
+            break
+    return {"ok": True, "amostras": out}
 
 
 @app.get("/api/novos-anuncios")
