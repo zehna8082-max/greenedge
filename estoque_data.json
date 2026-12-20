@@ -2945,10 +2945,13 @@
       "divisao": "cozinha",
       "unidades": 1,
       "preco_compra": 37,
-      "preco_venda": 115,
+      "preco_venda": 115.0,
       "taxa": 29.8,
-      "estimado": true,
-      "vendido_em": 1797653254830
+      "estimado": false,
+      "vendido_em": 1797653254830,
+      "taxa_site": 12.65,
+      "taxa_envio": 17.15,
+      "api_order_id": "2000020344793782"
     },
     {
       "id": "v_fb3fcad740",
@@ -3072,5 +3075,8 @@
     }
   ],
   "ml_vendas_desde": 1797708035971,
-  "atualizado_em": 1797729432891
+  "ml_orders_registrados": [
+    "2000020344793782"
+  ],
+  "atualizado_em": 1797729574763
 }
