@@ -1135,14 +1135,15 @@
       "bloco_planilha": "cozinha",
       "criado_em": 1797651275723,
       "vendido_em": null,
-      "preco_medio_ml": 115.0,
-      "ganho_estimado_venda": 44.2,
+      "preco_medio_ml": 120.0,
+      "ganho_estimado_venda": 47.6,
       "imagem_ml": "https://http2.mlstatic.com/D_633183-MLA99468751756_112025-O.jpg",
       "ml_item_id": "MLB5699592087",
       "ml_vinculo_manual": true,
       "ml_validado_v2": true,
-      "recebo_ml": 85.2,
-      "recebo_origem": "api"
+      "recebo_ml": 87.35,
+      "recebo_origem": "api",
+      "ml_ultima_tentativa": 1797810060
     },
     {
       "id": "canoas_1797651751703_107",
@@ -3004,5 +3005,5 @@
     "2000020359302978",
     "2000020361373998"
   ],
-  "atualizado_em": 1797809857298
+  "atualizado_em": 1797810060725
 }
