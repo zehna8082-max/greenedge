@@ -1349,7 +1349,7 @@
     {
       "id": "canoas_1797732816196_104",
       "nome": "Ventilador De Mesa 30cm 6 Pás 3 Velocidades Mondial Ultra 30 Cm Branco 127v",
-      "quantidade": 2,
+      "quantidade": 3,
       "preco_compra": 65.0,
       "preco_venda": null,
       "taxa": null,
@@ -2976,24 +2976,6 @@
       "api_order_id": "2000020349274204"
     },
     {
-      "id": "v_e0a1a35c87",
-      "local": "canoas",
-      "item_id": "canoas_1797732816196_104",
-      "nome": "Ventilador De Mesa 30cm 6 Pás 3 Velocidades Mondial Ultra 30 Cm Branco 127v",
-      "imagem_ml": "https://http2.mlstatic.com/D_626397-MLU77328182637_062024-O.jpg",
-      "ml_item_id": "MLB8199210152",
-      "divisao": "ventiladores",
-      "unidades": 1,
-      "preco_compra": 65.0,
-      "preco_venda": 115.0,
-      "taxa": 35.5,
-      "estimado": false,
-      "vendido_em": 1797802420534,
-      "taxa_site": 12.65,
-      "taxa_envio": 22.85,
-      "api_order_id": "2000020350348636"
-    },
-    {
       "id": "v_a46a22a493",
       "local": "mgo",
       "item_id": "mgo_1797812763948_15",
@@ -3058,5 +3040,5 @@
     "2000020363416696",
     "2000020369752888"
   ],
-  "atualizado_em": 1797837290309
+  "atualizado_em": 1797861497852
 }
