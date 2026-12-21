@@ -1393,7 +1393,7 @@
     {
       "id": "canoas_1797732887730_106",
       "nome": "Cafeteira Oster Iced Coffee 600 Ml Cinza 127v",
-      "quantidade": 1,
+      "quantidade": 0,
       "preco_compra": 50.0,
       "preco_venda": null,
       "taxa": null,
@@ -1402,7 +1402,7 @@
       "divisao": "cozinha",
       "bloco_planilha": "cozinha",
       "criado_em": 1797732887730,
-      "vendido_em": null,
+      "vendido_em": 1797837290266,
       "preco_medio_ml": 95.0,
       "ganho_estimado_venda": 13.6,
       "imagem_ml": "https://http2.mlstatic.com/D_737872-MLA99950140455_112025-O.jpg",
@@ -3025,6 +3025,24 @@
       "taxa": 32.65,
       "estimado": true,
       "vendido_em": 1797812898861
+    },
+    {
+      "id": "v_73d22918b5",
+      "local": "canoas",
+      "item_id": "canoas_1797732887730_106",
+      "nome": "Cafeteira Oster Iced Coffee 600 Ml Cinza 127v",
+      "imagem_ml": "https://http2.mlstatic.com/D_737872-MLA99950140455_112025-O.jpg",
+      "ml_item_id": "MLB5742023863",
+      "divisao": "cozinha",
+      "unidades": 1,
+      "preco_compra": 50.0,
+      "preco_venda": 95.0,
+      "taxa": 26.9,
+      "estimado": false,
+      "vendido_em": 1797837290266,
+      "taxa_site": 10.45,
+      "taxa_envio": 16.45,
+      "api_order_id": "2000020369752888"
     }
   ],
   "ml_vendas_desde": 1797708035971,
@@ -3037,7 +3055,8 @@
     "2000020351950692",
     "2000020359302978",
     "2000020361373998",
-    "2000020363416696"
+    "2000020363416696",
+    "2000020369752888"
   ],
-  "atualizado_em": 1797812914815
+  "atualizado_em": 1797837290309
 }
