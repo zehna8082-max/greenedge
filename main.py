@@ -1871,6 +1871,222 @@ def _canal_autorizado(chat_id: int | str) -> bool:
     return str(chat_id) == TELEGRAM_CHANNEL_ID
 
 
+OFERTA_ML_STATUS: dict = {"ultimo": None}
+
+
+def _nome_da_oferta(texto: str) -> str:
+    """Pega o nome do produto da mensagem da oferta: ignora títulos de chamada ("OFERTA RELÂMPAGO"),
+    links, preços e emojis, e fica com a primeira linha que parece um nome de produto."""
+    chamadas = re.compile(r"\b(oferta|ofertas|promo[cç][aã]o|rel[aâ]mpago|cupom|desconto|imperd[ií]vel|corre|aproveite|"
+                          r"frete|link|compre|comprar|clique|gr[aá]tis|lan[cç]amento|queda de pre[cç]o|achadinho|"
+                          r"menor pre[cç]o|hist[oó]rico|parcelado|[aà] vista|pix)\b", re.IGNORECASE)
+    candidatas: list[str] = []
+    for linha in (texto or "").splitlines():
+        t = re.sub(r"https?://\S+", " ", linha)
+        t = re.sub(r"R\$\s*[0-9][0-9.,]*", " ", t)
+        t = re.sub(r"[*_`~\[\]()|>#]", " ", t)
+        t = re.sub(r"[^\w\s\-\"'/.,+%]", " ", t, flags=re.UNICODE)   # tira emojis e símbolos
+        t = re.sub(r"\s+", " ", t).strip(" -.,:;")
+        if len(t) >= 8 and re.search(r"[A-Za-zÀ-ÿ]{3,}", t):
+            candidatas.append(t[:140])
+    for t in candidatas:
+        if len(t.split()) >= 3 and not chamadas.search(t):
+            return t
+    for t in candidatas:
+        if len(t.split()) >= 3:
+            return chamadas.sub(" ", t).strip()[:140] or t
+    return max(candidatas, key=len, default="")
+
+
+async def _pesquisar_ml_oferta(consulta: str) -> list[dict]:
+    """Primeiros 5 resultados orgânicos (a API não devolve anúncios patrocinados) com preço."""
+    params = {"q": consulta, "limit": 10}
+    st, data = 0, None
+    try:
+        st, data = await _sim_get("https://api.mercadolibre.com/sites/MLB/search", params)
+    except Exception as exc:
+        OFERTA_ML_STATUS["ultimo"] = f"erro: {exc}"
+    if st in (401, 403) or data is None:
+        try:   # plano B: sem token
+            async with httpx.AsyncClient(timeout=12.0) as c:
+                r = await c.get("https://api.mercadolibre.com/sites/MLB/search", params=params)
+                st, data = r.status_code, (r.json() if r.status_code == 200 else None)
+        except Exception as exc:
+            OFERTA_ML_STATUS["ultimo"] = f"erro: {exc}"
+    OFERTA_ML_STATUS["ultimo"] = st
+    if st != 200 or not isinstance(data, dict):
+        return []
+    itens = [r for r in (data.get("results") or []) if isinstance(r, dict) and r.get("price")]
+    return itens[:5]
+
+
+async def _comparar_com_ml(nome: str) -> dict | None:
+    """Pesquisa o nome inteiro; se nada voltar, vai encurtando (7, 5 e 4 primeiras palavras)."""
+    palavras = nome.split()
+    tentativas: list[str] = [" ".join(palavras)]
+    for n in (7, 5, 4):
+        if len(palavras) > n:
+            t = " ".join(palavras[:n])
+            if t not in tentativas:
+                tentativas.append(t)
+    for idx, consulta in enumerate(tentativas, 1):
+        res = await _pesquisar_ml_oferta(consulta)
+        if res:
+            menor = min(res, key=lambda r: float(r["price"]))
+            return {"preco": round(float(menor["price"]), 2), "titulo": menor.get("title"),
+                    "link": menor.get("permalink"), "consulta": consulta, "tentativa": idx, "amostras": len(res),
+                    "item_id": menor.get("id"), "categoria": menor.get("category_id"),
+                    "frete_gratis": bool((menor.get("shipping") or {}).get("free_shipping"))}
+        if OFERTA_ML_STATUS.get("ultimo") not in (200,):
+            break   # erro de acesso (403/etc.): encurtar o nome não adianta
+    return None
+
+
+OFERTAS_LOCK = asyncio.Lock()          # uma oferta por vez
+_ML_SIM_LOCK = asyncio.Lock()          # uma chamada de simulação por vez
+_ML_SIM_ULTIMA = {"t": 0.0}
+SIM_STATUS: dict = {"ultimo": None}
+ML_SIM_INTERVALO = float(os.getenv("ML_SIM_INTERVALO_S", "2") or 2)       # pausa entre chamadas da simulação
+OFERTAS_INTERVALO = float(os.getenv("OFERTAS_INTERVALO_S", "3") or 3)     # pausa entre uma oferta e a próxima
+
+
+async def _sim_get(url: str, params: dict | None = None) -> tuple[int, dict | list]:
+    """GET na API do ML com pausa mínima entre chamadas (nunca em rajada)."""
+    async with _ML_SIM_LOCK:
+        espera = ML_SIM_INTERVALO - (time.time() - _ML_SIM_ULTIMA["t"])
+        if espera > 0:
+            await asyncio.sleep(espera)
+        try:
+            return await _ml_get_json(url, params=params)
+        finally:
+            _ML_SIM_ULTIMA["t"] = time.time()
+
+
+async def _simular_venda_ml(preco_venda: float, comp: dict | None, debug: dict | None = None) -> dict | None:
+    """Simula a venda pela API do ML (documentação oficial), no máximo 3 chamadas por oferta aprovada:
+    1) frete pago pelo vendedor: GET /users/{id}/shipping_options/free com verbose=true, item_price,
+       listing_type_id, mode=me2, logistic_type, condition=new, free_shipping=true e item_id (do anúncio de
+       referência). Se o ML não aceitar, tenta com as dimensões do anúncio (GET /items/{id} -> shipping.dimensions).
+       Com verbose=true o list_cost já vem com o desconto do vendedor (rate/promoted_amount mostram o desconto);
+    2) comissão: GET /sites/MLB/listing_prices com price, category_id, listing_type_id, shipping_mode,
+       logistic_type e billable_weight (sem eles o fixed_fee não bate com o cobrado)."""
+    if not comp or not preco_venda:
+        return None
+    tipo = os.getenv("ML_SIM_TIPO", "gold_special")
+    logistica = os.getenv("ML_SIM_LOGISTICA", "xd_drop_off")
+    out: dict = {"preco": round(float(preco_venda), 2), "tipo": tipo, "logistica": logistica}
+    dbg = debug if debug is not None else {}
+    try:
+        peso = None
+        uid = await _ml_user_id_avisos()
+        base = {"item_price": preco_venda, "listing_type_id": tipo, "mode": "me2", "logistic_type": logistica,
+                "condition": "new", "free_shipping": "true", "verbose": "true"}
+        if comp.get("categoria"):
+            base["category_id"] = comp["categoria"]
+
+        def _ler(st_, fr_):
+            cov = (fr_.get("coverage") or {}).get("all_country") or {} if isinstance(fr_, dict) else {}
+            try:
+                custo = float(cov.get("list_cost"))
+            except (TypeError, ValueError):
+                return None
+            if st_ != 200 or custo <= 0:
+                return None
+            desc = (fr_.get("coverage") or {}).get("discount") or cov.get("discount") or {}
+            return custo, cov.get("billable_weight"), (desc.get("rate") if isinstance(desc, dict) else None)
+
+        if uid and comp.get("item_id"):
+            url_f = f"https://api.mercadolibre.com/users/{uid}/shipping_options/free"
+            st2, fr = await _sim_get(url_f, {**base, "item_id": comp["item_id"]})
+            dbg["frete_item_id"] = [st2, fr]
+            SIM_STATUS["ultimo"] = f"frete {st2}"
+            r = _ler(st2, fr)
+            if not r:
+                # plano B: dimensões do anúncio de referência
+                sti, it = await _sim_get(f"https://api.mercadolibre.com/items/{comp['item_id']}")
+                dims = ((it.get("shipping") or {}).get("dimensions") if isinstance(it, dict) else None)
+                dbg["item_dimensoes"] = [sti, dims]
+                if dims:
+                    st3, fr3 = await _sim_get(url_f, {**base, "dimensions": dims})
+                    dbg["frete_dimensoes"] = [st3, fr3]
+                    r = _ler(st3, fr3)
+                    if not r:
+                        st2, fr = st3, fr3
+            if r:
+                out["frete"] = round(r[0], 2)
+                peso = r[1]
+                if r[2]:
+                    out["desconto_frete"] = r[2]
+            else:
+                out["frete_erro"] = f"ML respondeu {st2}: {str(fr)[:90]}"
+        else:
+            out["frete_erro"] = "sem autenticação ou sem anúncio de referência"
+        params = {"price": preco_venda, "listing_type_id": tipo, "shipping_mode": "me2", "logistic_type": logistica}
+        if comp.get("categoria"):
+            params["category_id"] = comp["categoria"]
+        if peso:
+            params["billable_weight"] = peso
+        st, lp = await _sim_get("https://api.mercadolibre.com/sites/MLB/listing_prices", params)
+        dbg["listing_prices"] = [st, lp]
+        SIM_STATUS["ultimo"] = f"listing_prices {st}"
+        if isinstance(lp, list):
+            lp = next((x for x in lp if isinstance(x, dict) and x.get("listing_type_id") == tipo), lp[0] if lp else None)
+        if st != 200 or not isinstance(lp, dict) or lp.get("sale_fee_amount") is None:
+            out["erro"] = f"comissão indisponível (ML respondeu {st})"
+            return out
+        out["comissao"] = round(float(lp["sale_fee_amount"]), 2)
+        return out
+    except Exception as exc:
+        out["erro"] = f"erro: {exc}"
+        return out
+
+
+def _msg_simulacao_ml(preco_oferta: float, sim: dict | None) -> str:
+    if not sim:
+        return ""
+    if sim.get("erro"):
+        return f"\n🧮 Simulação de venda: {sim['erro']}"
+    nome_tipo = "Clássico" if sim.get("tipo") == "gold_special" else ("Premium" if sim.get("tipo") == "gold_pro" else sim.get("tipo"))
+    txt = f"\n\n🧮 Simulação de venda a {_brl(sim['preco'])} ({nome_tipo})\n💸 Comissão ML: {_brl(sim['comissao'])}"
+    if sim.get("frete_erro"):
+        txt += f"\n🚚 Frete: não consegui calcular ({sim['frete_erro']})"
+        recebe = sim["preco"] - sim["comissao"]
+        txt += f"\n✅ Você recebe (sem frete): {_brl(recebe)}"
+    else:
+        frete = sim.get("frete") or 0.0
+        txt += f"\n🚚 Frete (você paga): {_brl(frete)}" + (f" (já com {sim['desconto_frete']*100:.0f}% de desconto)" if sim.get("desconto_frete") else "")
+        recebe = sim["preco"] - sim["comissao"] - frete
+        txt += f"\n✅ Você recebe: {_brl(recebe)}"
+    lucro = recebe - preco_oferta
+    pct = (lucro / preco_oferta * 100.0) if preco_oferta else 0.0
+    sinal = "+" if lucro >= 0 else "-"
+    txt += f"\n📦 Lucro estimado: {sinal}{_brl(abs(lucro))} ({sinal}{abs(pct):.1f}% sobre o custo da oferta)"
+    return txt
+
+
+def _msg_comparacao_ml(preco_oferta: float, comp: dict | None) -> str:
+    if not comp:
+        return (f"📊 Comparação com o ML: indisponível (não achei resultado"
+                f"{'' if OFERTA_ML_STATUS.get('ultimo') in (None, 200) else ', ML respondeu ' + str(OFERTA_ML_STATUS.get('ultimo'))}).\n"
+                f"💰 Preço da oferta: {_brl(preco_oferta)}")
+    dif = comp["preco"] - preco_oferta
+    pct = (dif / preco_oferta * 100.0) if preco_oferta else 0.0
+    sinal = "+" if dif >= 0 else "-"
+    txt = (
+        "📊 Comparação com o Mercado Livre\n"
+        f"💰 Oferta: {_brl(preco_oferta)}\n"
+        f"🛒 No ML (menor dos {comp['amostras']} primeiros): {_brl(comp['preco'])}\n"
+        f"📈 Diferença: {sinal}{_brl(abs(dif))} ({sinal}{abs(pct):.1f}% sobre o preço da oferta)"
+        + ("" if dif >= 0 else "\n⚠️ No ML está mais barato que a oferta")
+        + f"\n🔎 Busca: \"{comp['consulta']}\""
+        + (f" (tentativa {comp['tentativa']})" if comp["tentativa"] > 1 else "")
+        + f"\n{comp.get('titulo') or ''}"
+    )
+    if comp.get("link"):
+        txt += f"\n{comp['link']}"
+    return txt
+
+
 async def _avaliar_e_notificar_texto(
     texto: str,
     msg_id: int | None = None,
@@ -1894,13 +2110,29 @@ async def _avaliar_e_notificar_texto(
     oferta = analise["oferta"]
     destino_alerta = TELEGRAM_NOTIFY_CHAT_ID or TELEGRAM_CHANNEL_ID
     if destino_alerta:
-        await _enviar_telegram(destino_alerta, texto_limpo, foto_bytes=foto_bytes)
-        caption_simulacao = (
-            f"💰 Preço atual: R$ {oferta['preco_atual']:.2f}\n"
-            "📊 Preço médio: \n"
-            "📈 Lucro simulado: "
-        )
-        await _enviar_telegram(destino_alerta, caption_simulacao)
+        async with OFERTAS_LOCK:     # uma oferta por vez, com pausa entre elas
+            comparar = os.getenv("ML_COMPARAR_OFERTAS", "true").lower() == "true"
+            simular = os.getenv("ML_SIMULAR_VENDA", "true").lower() == "true"
+            comp = None
+            sim = None
+            if comparar:
+                try:
+                    nome_of = _nome_da_oferta(texto_limpo)
+                    if nome_of:
+                        comp = await asyncio.wait_for(_comparar_com_ml(nome_of), timeout=25)
+                except Exception as exc:
+                    OFERTA_ML_STATUS["ultimo"] = f"erro: {exc}"
+                if comp and simular:
+                    try:
+                        sim = await asyncio.wait_for(_simular_venda_ml(comp["preco"], comp), timeout=30)
+                    except Exception as exc:
+                        sim = {"erro": f"erro: {exc}"}
+            await _enviar_telegram(destino_alerta, texto_limpo, foto_bytes=foto_bytes)
+            if comparar:
+                await asyncio.sleep(1.5)
+                await _enviar_telegram(destino_alerta,
+                                       _msg_comparacao_ml(oferta["preco_atual"], comp) + _msg_simulacao_ml(oferta["preco_atual"], sim))
+            await asyncio.sleep(OFERTAS_INTERVALO)
 
 
 async def _userbot_loop():
@@ -2207,14 +2439,16 @@ async def _avisos_checar_vendas(estado: dict, uid: str, destino: str | None):
         if str(o.get("status")) not in ("paid", "confirmed"):
             continue
         ms = _ms_pedido(o)
-        if ms is not None and ms < desde:
+        antigo = ms is not None and ms < desde
+        if antigo and ms < desde - 2 * 86400000:
             vistos.add(oid)
             continue
         if oid in registrados:
             continue
         res: dict = {}
         try:
-            notas = await _registrar_venda_ml(o, res)
+            # vendas de até 2 dias ANTES da ativação entram em Vendidos sem mexer no estoque
+            notas = await _registrar_venda_ml(o, res, baixar=not antigo)
         except Exception as exc:
             notas = [f"(não consegui registrar na guia Vendidos: {exc})"]
             res["completo"] = False
@@ -2234,7 +2468,7 @@ async def _avisos_checar_vendas(estado: dict, uid: str, destino: str | None):
         if oid in vistos and res.get("completo"):
             continue
         vistos.add(oid)
-        if destino and TELEGRAM_BOT_TOKEN:
+        if destino and TELEGRAM_BOT_TOKEN and not antigo:
             msg = (
                 "💰 VENDA no Mercado Livre!\n"
                 f"{_titulo_pedido(o)}\n"
@@ -2246,6 +2480,8 @@ async def _avisos_checar_vendas(estado: dict, uid: str, destino: str | None):
             await _enviar_telegram(destino, msg)
     estado["orders_vistos"] = list(vistos)
     estado["orders_sem_match"] = list(sem_match)[-200:]
+    AVISOS_STATUS["vendas_ultima_checagem"] = int(time.time())
+    AVISOS_STATUS["vendas_sem_item_no_estoque"] = len(sem_match)
 
 
 async def _avisos_checar_novos_anuncios(estado: dict, uid: str, destino: str):
@@ -2346,41 +2582,37 @@ async def _avisos_checar_perguntas(estado: dict, uid: str, destino: str):
 
 
 async def _avisos_resumo_entregas(estado: dict, uid: str, destino: str):
-    """Uma vez por dia, a partir das 06h (horário de Brasília): o que precisa ser despachado hoje."""
+    """Uma vez por dia, a partir das 06h (horário de Brasília): só o que vence HOJE ou está atrasado.
+    Pedidos de dias futuros e pedidos sem data limite não entram na lista."""
     agora = datetime.now(TZ_AVISOS)
     hoje = agora.strftime("%Y-%m-%d")
     if estado.get("ultimo_resumo") == hoje or not (6 <= agora.hour < 12):
         return
-    st, data = await _ml_get_json(
-        "https://api.mercadolibre.com/orders/search",
-        params={"seller": uid, "order.status": "paid", "sort": "date_desc", "limit": 50},
-    )
-    AVISOS_STATUS["entregas"] = st
-    if st != 200 or not isinstance(data, dict):
+    res = await _listar_envios_ml(forcar=True)
+    AVISOS_STATUS["entregas"] = 200 if res.get("ok") else res.get("error")
+    if not res.get("ok"):
         return
-    linhas = []
-    for o in data.get("results") or []:
-        if not isinstance(o, dict):
+    linhas, sem_data, futuros = [], 0, 0
+    for e in res["envios"]:
+        lim = e.get("limite_envio")
+        if not lim:
+            sem_data += 1
             continue
-        ship_id = (o.get("shipping") or {}).get("id")
-        if not ship_id:
+        if lim > hoje:
+            futuros += 1
             continue
-        s_st, ship = await _ml_get_json(f"https://api.mercadolibre.com/shipments/{ship_id}")
-        await asyncio.sleep(0.2)
-        if s_st != 200 or not isinstance(ship, dict):
-            continue
-        status = str(ship.get("status") or "")
-        if status not in ("ready_to_ship", "pending", "handling"):
-            continue  # já enviado/entregue/cancelado
-        limite = (((ship.get("shipping_option") or {}).get("estimated_handling_limit")) or {}).get("date")
-        limite_dia = str(limite)[:10] if limite else None
-        if limite_dia and limite_dia > hoje:
-            continue  # prazo de despacho é depois de hoje
-        atraso = " ⏰ ATRASADO" if limite_dia and limite_dia < hoje else ""
-        linhas.append(f"• {_titulo_pedido(o)} (pedido #{o.get('id')}){atraso}")
+        atraso = " ⏰ ATRASADO" if lim < hoje else ""
+        antes = " (pode enviar antes)" if e.get("pode_antes") and lim >= hoje else ""
+        linhas.append(f"• {e.get('titulo')} (pedido #{e.get('pedido')}){atraso}{antes}")
     estado["ultimo_resumo"] = hoje
-    if linhas:
-        await _enviar_telegram(destino, f"📦 Entregas/despachos de HOJE ({len(linhas)}):\n" + "\n".join(linhas))
+    if not linhas and not sem_data:
+        return
+    txt = f"📦 Despachos de HOJE ({len(linhas)}):\n" + "\n".join(linhas) if linhas else "📦 Nenhum despacho vence hoje."
+    if futuros:
+        txt += f"\n\n🗓 {futuros} pedido(s) com prazo em dias futuros (não listados)."
+    if sem_data:
+        txt += f"\n❔ {sem_data} pedido(s) sem data limite informada pelo ML (não listados)."
+    await _enviar_telegram(destino, txt)
 
 
 async def _avisos_rodar_uma_vez(forcar_resumo: bool = False):
@@ -2388,6 +2620,7 @@ async def _avisos_rodar_uma_vez(forcar_resumo: bool = False):
     uid = await _ml_user_id_avisos()
     if not uid:
         AVISOS_STATUS["erro"] = "ML sem autenticação"
+        AVISOS_STATUS["vendas_ultima_tentativa_sem_ml"] = int(time.time())
         return
     if not destino or not TELEGRAM_BOT_TOKEN:
         AVISOS_STATUS["erro"] = "TELEGRAM_NOTIFY_CHAT_ID/TELEGRAM_BOT_TOKEN ausentes (só registrando vendas)"
@@ -2782,6 +3015,63 @@ async def _backup_rapido_loop():
         await asyncio.sleep(20)
 
 
+async def _atualizar_precos_ml_uma_vez() -> dict:
+    """Preço mudou no ML? Atualiza o preço (e o 'recebido') dos itens em estoque ligados ao anúncio.
+    As vendas já registradas NÃO são tocadas: cada uma guarda o preço da época."""
+    async with ESTOQUE_LOCK:
+        d = _carregar_estoque_sync()
+        ids = sorted({it.get("ml_item_id") for loc in ("canoas", "mgo") for it in d[loc]
+                      if it.get("ml_item_id") and not it.get("por_fora")})
+    mudou = 0
+    mudancas = []
+    for mlb in ids:
+        st, data = await _ml_get_json(f"https://api.mercadolibre.com/items/{mlb}")
+        if st != 200 or not isinstance(data, dict) or data.get("price") is None:
+            continue
+        preco = round(float(data["price"]), 2)
+        async with CATALOGO_ML_LOCK:
+            CATALOGO_ML_CACHE.setdefault("por_id", {})[mlb] = data
+        async with ESTOQUE_LOCK:
+            d = _carregar_estoque_sync()
+            precisa = any(it.get("ml_item_id") == mlb and abs(float(it.get("preco_medio_ml") or 0) - preco) > 0.005
+                          for loc in ("canoas", "mgo") for it in d[loc])
+        if not precisa:
+            continue
+        r = await _buscar_recebo_ml(mlb, preco)
+        async with ESTOQUE_LOCK:
+            d = _carregar_estoque_sync()
+            for loc in ("canoas", "mgo"):
+                for it in d[loc]:
+                    if it.get("ml_item_id") != mlb or abs(float(it.get("preco_medio_ml") or 0) - preco) <= 0.005:
+                        continue
+                    mudancas.append(f"{it.get('nome')}: {it.get('preco_medio_ml')} -> {preco}")
+                    it["preco_medio_ml"] = preco
+                    it["ganho_estimado_venda"] = None
+                    if it.get("recebo_origem") != "manual" and isinstance(r, dict) and r.get("recebo") is not None:
+                        it["recebo_ml"] = r["recebo"]
+                        it["recebo_origem"] = "api"
+                    _recalcular_valores_venda(it)
+                    mudou += 1
+            if mudou:
+                _salvar_estoque_sync(d)
+    return {"verificados": len(ids), "atualizados": mudou, "mudancas": mudancas[:20]}
+
+
+async def _precos_ml_loop():
+    intervalo = max(10, int(os.getenv("ML_PRECO_SYNC_MIN", "30") or 30))
+    await asyncio.sleep(120)
+    while True:
+        try:
+            res = await _atualizar_precos_ml_uma_vez()
+            if res.get("atualizados"):
+                print(f"[ML-PRECO] {res}", flush=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(f"[ML-PRECO] erro: {exc}", flush=True)
+        await asyncio.sleep(intervalo * 60)
+
+
 async def _auto_sync_ml_loop():
     """Puxa seus anúncios do ML periodicamente e vincula itens novos do estoque automaticamente."""
     intervalo_min = max(5, int(os.getenv("ML_AUTO_SYNC_MIN", "20") or 20))
@@ -2842,6 +3132,7 @@ async def lifespan(app: FastAPI):
         tasks.append(asyncio.create_task(_avisos_loop()))
     if os.getenv("ML_AUTO_SYNC", "true").lower() == "true":
         tasks.append(asyncio.create_task(_auto_sync_ml_loop()))
+        tasks.append(asyncio.create_task(_precos_ml_loop()))
     try:
         yield
     finally:
@@ -3673,6 +3964,25 @@ async def estoque_mini_app():
             : d.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
         }
 
+        async function atualizarStatusVendas() {
+          setTimeout(async () => {
+            const el = document.getElementById("vendas-status");
+            if (!el) return;
+            try {
+              const r = await fetch("/api/vendas/status");
+              const d = await r.json();
+              let t;
+              if (!d.ml_autenticado) t = "ML desconectado: autentique o ML de novo.";
+              else if (!d.ultima_checagem) t = "ML conectado, mas o servidor ainda não checou as vendas (checa a cada 5 min)." + (d.erro ? " " + d.erro : "");
+              else {
+                const min = Math.round((Date.now() / 1000 - d.ultima_checagem) / 60);
+                t = `Última checagem das vendas do ML: há ${min} min` + (d.http_vendas && d.http_vendas !== 200 ? ` (ML respondeu ${d.http_vendas})` : "") + (d.sem_item_no_estoque ? ` · ${d.sem_item_no_estoque} venda(s) sem item correspondente no estoque` : "");
+              }
+              el.innerHTML = "<small>" + esc(t) + "</small>";
+            } catch (e) {}
+          }, 50);
+        }
+
         async function puxarVendasMl(dias) {
           if (dias && !(await confirmar(`Importar as vendas dos últimos ${dias} dias que ainda não estão em Vendidos? O estoque NÃO é alterado.`, "Importar"))) return;
           setStatus("Puxando vendas do ML...");
@@ -3777,7 +4087,8 @@ async def estoque_mini_app():
             const lista = ordenarLista(regs);
             const r = calcVendas(lista);
             document.getElementById("resumo-topo").textContent = `Vendidos: ${r.unidades} unidade(s) em ${lista.length} venda(s)`;
-            const barraVendas = `<div class="acoes" style="margin:0 0 8px;">
+            atualizarStatusVendas();
+            const barraVendas = `<div class="linha" id="vendas-status" style="margin:0 0 6px;"><small>Verificando vendas do ML...</small></div><div class="acoes" style="margin:0 0 8px;">
                 <button class="btn-sm" onclick="puxarVendasMl(0)">Puxar vendas do ML</button>
                 <button class="btn-sm" onclick="puxarVendasMl(7)">Importar 7 dias</button>
                 <button class="btn-sm" onclick="diagVendas()">Conferir</button></div>`;
@@ -4423,7 +4734,7 @@ async def estoque_mini_app():
         function agruparVendas(lista) {
           const mapa = new Map();
           lista.forEach((v) => {
-            const chave = (v.local || "") + "|" + (v.ml_item_id || String(v.nome || "").trim().toLowerCase());
+            const chave = (v.local || "") + "|" + (v.ml_item_id || String(v.nome || "").trim().toLowerCase()) + "|" + ((v.preco_venda !== null && v.preco_venda !== undefined) ? Number(v.preco_venda).toFixed(2) : "sem-preco");
             if (!mapa.has(chave)) mapa.set(chave, { nome: v.nome, local: v.local, divisao: v.divisao, imagem_ml: v.imagem_ml, regs: [] });
             const g = mapa.get(chave);
             if (!g.imagem_ml && v.imagem_ml) g.imagem_ml = v.imagem_ml;
@@ -4514,7 +4825,7 @@ SESSOES: dict = {}
 LOGIN_FALHAS: dict = {}
 ROTAS_PROTEGIDAS = (
     "/api/estoque", "/api/vendas", "/api/envios", "/api/github",
-    "/api/ml/anuncios", "/api/ml/catalogo", "/api/ml/buscar-produto", "/api/novos-anuncios",
+    "/api/ml/anuncios", "/api/ml/catalogo", "/api/ml/buscar-produto", "/api/ml/simular", "/api/novos-anuncios",
 )
 
 
@@ -4990,6 +5301,20 @@ async def get_vendas_diag():
     return {"ok": True, "registro_ativo_desde": desde, **info, "pedidos": linhas}
 
 
+@app.get("/api/vendas/status")
+async def get_vendas_status():
+    uid = await _ml_user_id_avisos()
+    ult = AVISOS_STATUS.get("vendas_ultima_checagem")
+    return {
+        "ml_autenticado": bool(uid),
+        "ultima_checagem": ult,
+        "http_vendas": AVISOS_STATUS.get("vendas"),
+        "sem_item_no_estoque": AVISOS_STATUS.get("vendas_sem_item_no_estoque", 0),
+        "erro": AVISOS_STATUS.get("_avisos_checar_vendas") or AVISOS_STATUS.get("erro"),
+        "servidor_ligado_ha_s": int(time.time() - INICIALIZADO_EM) if INICIALIZADO_EM else None,
+    }
+
+
 class SincronizarVendasRequest(BaseModel):
     dias: int | None = None
 
@@ -5020,6 +5345,11 @@ async def post_vendas_sincronizar(dados: SincronizarVendasRequest):
         await _avisos_checar_vendas(_avisos_ler(), uid, TELEGRAM_NOTIFY_CHAT_ID or None)
     depois = len(_carregar_estoque_sync().get("vendas", []))
     return {"ok": True, "novas": depois - antes}
+
+
+@app.post("/api/estoque/atualizar-precos")
+async def post_atualizar_precos():
+    return {"ok": True, **(await _atualizar_precos_ml_uma_vez())}
 
 
 @app.post("/api/vendas/desfazer")
@@ -5150,6 +5480,16 @@ async def _listar_envios_ml(forcar: bool = False) -> dict:
                     limite = lt.get("expected_date")
                     fonte = "sla"
             if not limite:
+                for cab in (hdr, None):
+                    lt_st, lt = await _ml_get_json(f"https://api.mercadolibre.com/shipments/{ship_id}/lead_time", extra_headers=cab)
+                    diag["lead_exemplo"] = diag.get("lead_exemplo") or f"{lt_st}: {str(lt)[:160]}"
+                    if lt_st == 200 and isinstance(lt, dict):
+                        cand = ((lt.get("estimated_handling_limit") or {}).get("date")
+                                or ((lt.get("lead_time") or {}).get("estimated_handling_limit") or {}).get("date"))
+                        if cand:
+                            limite, fonte = cand, "handling_limit"
+                            break
+            if not limite:
                 limite = (lead.get("estimated_schedule_limit") or {}).get("date") or _achar_data_limite(ship)
                 fonte = "aproximada" if limite else None
             if not limite and not diag.get("amostra_chaves"):
@@ -5220,6 +5560,15 @@ async def get_envios_raw(n: int = 4):
         if len(out) >= max(1, min(n, 8)):
             break
     return {"ok": True, "amostras": out}
+
+
+@app.get("/api/ml/simular")
+async def get_ml_simular(preco: float, item_id: str, categoria: str = ""):
+    """Diagnóstico: roda a simulação com um anúncio de referência e devolve as respostas cruas do ML."""
+    dbg: dict = {}
+    comp = {"item_id": _normalizar_mlb_id(item_id) or item_id, "categoria": categoria or None}
+    res = await _simular_venda_ml(preco, comp, dbg)
+    return {"ok": True, "resultado": res, "respostas_ml": dbg}
 
 
 @app.get("/api/novos-anuncios")
