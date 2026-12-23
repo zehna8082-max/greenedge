@@ -1125,7 +1125,7 @@
     {
       "id": "canoas_1797651275723_108",
       "nome": "Sanduicheira Elétrica Cadence San400 Preta Preto 220v",
-      "quantidade": 17,
+      "quantidade": 4,
       "preco_compra": 37,
       "preco_venda": null,
       "taxa": null,
@@ -1148,7 +1148,7 @@
     {
       "id": "canoas_1797651751703_107",
       "nome": "Caixa Para Ferramentas Tramontina Master Sanfonada 43800/305 Vermelha 5 Gavetas Vermelho",
-      "quantidade": 11,
+      "quantidade": 10,
       "preco_compra": 28,
       "preco_venda": null,
       "taxa": null,
@@ -3066,6 +3066,21 @@
       "estimado": false,
       "vendido_em": 1797994014947,
       "origem": "local"
+    },
+    {
+      "id": "v_fb5aab3f99",
+      "local": "canoas",
+      "item_id": "canoas_1797651751703_107",
+      "nome": "Caixa Para Ferramentas Tramontina Master Sanfonada 43800/305 Vermelha 5 Gavetas Vermelho",
+      "imagem_ml": "https://http2.mlstatic.com/D_713154-MLA122177256470_122026-O.jpg",
+      "ml_item_id": "MLB5736337415",
+      "divisao": "geral",
+      "unidades": 1,
+      "preco_compra": 28.0,
+      "preco_venda": 100.0,
+      "taxa": 41.15,
+      "estimado": true,
+      "vendido_em": 1798027613758
     }
   ],
   "ml_vendas_desde": 1797708035971,
@@ -3103,5 +3118,5 @@
     "2000020336811362",
     "2000020337109904"
   ],
-  "atualizado_em": 1798027565777
+  "atualizado_em": 1798027641550
 }
