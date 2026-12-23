@@ -1898,22 +1898,62 @@ def _nome_da_oferta(texto: str) -> str:
     return max(candidatas, key=len, default="")
 
 
+BUSCA_ML_BLOQUEADA = {"ate": 0.0}   # /sites/MLB/search respondeu 401/403: usa o catálogo por um tempo
+
+
+async def _pesquisar_ml_catalogo(consulta: str) -> list[dict]:
+    """Plano B quando a busca pública do ML dá 403: catálogo oficial.
+    GET /products/search?status=active&site_id=MLB&q=... (até 5 produtos) e, para cada um,
+    GET /products/{id} -> buy_box_winner (publicação que ganha a página: price, item_id, category_id, shipping).
+    Devolve no mesmo formato da busca normal. Só cobre produtos que existem no catálogo do ML."""
+    st, data = await _sim_get("https://api.mercadolibre.com/products/search",
+                              {"status": "active", "site_id": "MLB", "q": consulta, "limit": 5})
+    OFERTA_ML_STATUS["ultimo"] = st
+    OFERTA_ML_STATUS["corpo"] = "" if st == 200 else str(data)[:140]
+    if st != 200 or not isinstance(data, dict):
+        return []
+    achados: list[dict] = []
+    for prod in (data.get("results") or [])[:5]:
+        pid = prod.get("id") if isinstance(prod, dict) else None
+        if not pid:
+            continue
+        ps, pd = await _sim_get(f"https://api.mercadolibre.com/products/{pid}")
+        if ps != 200 or not isinstance(pd, dict):
+            continue
+        bb = pd.get("buy_box_winner") or {}
+        if not isinstance(bb, dict) or not bb.get("price"):
+            continue
+        achados.append({"id": bb.get("item_id"), "price": bb.get("price"), "title": pd.get("name") or prod.get("name"),
+                        "permalink": pd.get("permalink"), "category_id": bb.get("category_id"),
+                        "shipping": bb.get("shipping") or {}})
+    OFERTA_ML_STATUS["ultimo"] = 200
+    return achados
+
+
 async def _pesquisar_ml_oferta(consulta: str) -> list[dict]:
-    """Primeiros 5 resultados orgânicos (a API não devolve anúncios patrocinados) com preço."""
+    """Primeiros 5 resultados (sem anúncios patrocinados) com preço. Busca pública do ML; se ela der
+    401/403, passa a usar o catálogo (products/search + buy_box_winner) por 6 horas."""
+    if time.time() < BUSCA_ML_BLOQUEADA["ate"]:
+        try:
+            return await _pesquisar_ml_catalogo(consulta)
+        except Exception as exc:
+            OFERTA_ML_STATUS["ultimo"] = f"erro: {exc}"
+            return []
     params = {"q": consulta, "limit": 10}
     st, data = 0, None
     try:
         st, data = await _sim_get("https://api.mercadolibre.com/sites/MLB/search", params)
     except Exception as exc:
         OFERTA_ML_STATUS["ultimo"] = f"erro: {exc}"
-    if st in (401, 403) or data is None:
-        try:   # plano B: sem token
-            async with httpx.AsyncClient(timeout=12.0) as c:
-                r = await c.get("https://api.mercadolibre.com/sites/MLB/search", params=params)
-                st, data = r.status_code, (r.json() if r.status_code == 200 else None)
+    OFERTA_ML_STATUS["ultimo"] = st
+    OFERTA_ML_STATUS["corpo"] = "" if st == 200 else str(data)[:140]
+    if st in (401, 403):
+        BUSCA_ML_BLOQUEADA["ate"] = time.time() + 6 * 3600
+        try:
+            return await _pesquisar_ml_catalogo(consulta)
         except Exception as exc:
             OFERTA_ML_STATUS["ultimo"] = f"erro: {exc}"
-    OFERTA_ML_STATUS["ultimo"] = st
+            return []
     if st != 200 or not isinstance(data, dict):
         return []
     itens = [r for r in (data.get("results") or []) if isinstance(r, dict) and r.get("price")]
@@ -2067,7 +2107,7 @@ def _msg_simulacao_ml(preco_oferta: float, sim: dict | None) -> str:
 def _msg_comparacao_ml(preco_oferta: float, comp: dict | None) -> str:
     if not comp:
         return (f"📊 Comparação com o ML: indisponível (não achei resultado"
-                f"{'' if OFERTA_ML_STATUS.get('ultimo') in (None, 200) else ', ML respondeu ' + str(OFERTA_ML_STATUS.get('ultimo'))}).\n"
+                f"{'' if OFERTA_ML_STATUS.get('ultimo') in (None, 200) else ', ML respondeu ' + str(OFERTA_ML_STATUS.get('ultimo')) + ': ' + str(OFERTA_ML_STATUS.get('corpo') or '')}).\n"
                 f"💰 Preço da oferta: {_brl(preco_oferta)}")
     dif = comp["preco"] - preco_oferta
     pct = (dif / preco_oferta * 100.0) if preco_oferta else 0.0
@@ -2119,7 +2159,7 @@ async def _avaliar_e_notificar_texto(
                 try:
                     nome_of = _nome_da_oferta(texto_limpo)
                     if nome_of:
-                        comp = await asyncio.wait_for(_comparar_com_ml(nome_of), timeout=25)
+                        comp = await asyncio.wait_for(_comparar_com_ml(nome_of), timeout=70)
                 except Exception as exc:
                     OFERTA_ML_STATUS["ultimo"] = f"erro: {exc}"
                 if comp and simular:
