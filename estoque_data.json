@@ -883,7 +883,7 @@
     {
       "id": "canoas_1797649534024_94",
       "nome": "Airfryer Wap Prosdócimo Af01 4,5 Litros Visor E Luz Interna Preto 220v",
-      "quantidade": 1,
+      "quantidade": 0,
       "preco_compra": 155,
       "preco_venda": null,
       "taxa": null,
@@ -892,7 +892,7 @@
       "divisao": "cozinha",
       "bloco_planilha": "cozinha",
       "criado_em": 1797649534024,
-      "vendido_em": null,
+      "vendido_em": 1798325438230,
       "preco_medio_ml": 288.0,
       "ganho_estimado_venda": 78.44,
       "imagem_ml": "https://http2.mlstatic.com/D_746996-MLA108835451610_032026-O.webp",
@@ -1125,7 +1125,7 @@
     {
       "id": "canoas_1797651275723_108",
       "nome": "Sanduicheira Elétrica Cadence San400 Preta Preto 220v",
-      "quantidade": 4,
+      "quantidade": 3,
       "preco_compra": 37,
       "preco_venda": null,
       "taxa": null,
@@ -3081,6 +3081,42 @@
       "taxa": 41.15,
       "estimado": true,
       "vendido_em": 1798027613758
+    },
+    {
+      "id": "v_0a49e750fe",
+      "local": "canoas",
+      "item_id": "canoas_1797651275723_108",
+      "nome": "Sanduicheira Elétrica Cadence San400 Preta Preto 220v",
+      "imagem_ml": "https://http2.mlstatic.com/D_633183-MLA99468751756_112025-O.jpg",
+      "ml_item_id": "MLB5699592087",
+      "divisao": "cozinha",
+      "unidades": 1,
+      "preco_compra": 37.0,
+      "preco_venda": 120.0,
+      "taxa": 32.65,
+      "estimado": false,
+      "vendido_em": 1798325437425,
+      "taxa_site": 13.2,
+      "taxa_envio": 19.45,
+      "api_order_id": "2000020434735004"
+    },
+    {
+      "id": "v_d4b6eb02f4",
+      "local": "canoas",
+      "item_id": "canoas_1797649534024_94",
+      "nome": "Airfryer Wap Prosdócimo Af01 4,5 Litros Visor E Luz Interna Preto 220v",
+      "imagem_ml": "https://http2.mlstatic.com/D_746996-MLA108835451610_032026-O.webp",
+      "ml_item_id": "MLB5564268781",
+      "divisao": "cozinha",
+      "unidades": 1,
+      "preco_compra": 155.0,
+      "preco_venda": 288.0,
+      "taxa": 72.53,
+      "estimado": false,
+      "vendido_em": 1798325438230,
+      "taxa_site": 31.68,
+      "taxa_envio": 40.85,
+      "api_order_id": "2000020447916258"
     }
   ],
   "ml_vendas_desde": 1797708035971,
@@ -3116,7 +3152,9 @@
     "2000020333921056",
     "2000020329336586",
     "2000020336811362",
-    "2000020337109904"
+    "2000020337109904",
+    "2000020434735004",
+    "2000020447916258"
   ],
-  "atualizado_em": 1798027680560
+  "atualizado_em": 1798325438241
 }
