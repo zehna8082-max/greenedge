@@ -1201,7 +1201,7 @@
       "divisao": "ferramentas",
       "bloco_planilha": "ferramentas",
       "criado_em": 1797708778953,
-      "vendido_em": 1797896524074,
+      "vendido_em": 1798587275060,
       "preco_medio_ml": 200.0,
       "ganho_estimado_venda": 54.0,
       "imagem_ml": "https://http2.mlstatic.com/D_866518-MLA99482231544_112025-O.jpg",
@@ -3157,6 +3157,24 @@
       "taxa_site": 13.2,
       "taxa_envio": 19.45,
       "api_order_id": "2000020468696298"
+    },
+    {
+      "id": "v_66ac1fd735",
+      "local": "canoas",
+      "item_id": "canoas_1797708778953_96",
+      "nome": "Lixadeira Profissional Wap Wf Lc01 Fw010100 127v Cinza",
+      "imagem_ml": "https://http2.mlstatic.com/D_866518-MLA99482231544_112025-O.jpg",
+      "ml_item_id": "MLB8198119978",
+      "divisao": "ferramentas",
+      "unidades": 1,
+      "preco_compra": 102.0,
+      "preco_venda": 200.0,
+      "taxa": 51.25,
+      "estimado": false,
+      "vendido_em": 1798587275060,
+      "taxa_site": 22.0,
+      "taxa_envio": 29.25,
+      "api_order_id": "2000020505669044"
     }
   ],
   "ml_vendas_desde": 1797708035971,
@@ -3195,7 +3213,8 @@
     "2000020337109904",
     "2000020434735004",
     "2000020447916258",
-    "2000020468696298"
+    "2000020468696298",
+    "2000020505669044"
   ],
-  "atualizado_em": 1798409704047
+  "atualizado_em": 1798587275069
 }
