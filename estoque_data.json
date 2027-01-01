@@ -1616,7 +1616,7 @@
     {
       "id": "canoas_1798334670766_75",
       "nome": "Aspirador De Pó E Água Electrolux 1400w 12 Litros 5,9 Raio De Ação Compacto Potente Função Sopro Protetor Térmico Awd01 Preto/azul 127v",
-      "quantidade": 1,
+      "quantidade": 0,
       "preco_compra": 151.0,
       "preco_venda": null,
       "taxa": null,
@@ -1625,7 +1625,7 @@
       "divisao": "ferramentas",
       "bloco_planilha": "ferramentas",
       "criado_em": 1798334670766,
-      "vendido_em": null,
+      "vendido_em": 1798845789825,
       "preco_medio_ml": 300.0,
       "ganho_estimado_venda": 93.0,
       "imagem_ml": "https://http2.mlstatic.com/D_977365-MLA112063523985_052026-O.jpg",
@@ -3193,6 +3193,24 @@
       "taxa_site": 0.0,
       "taxa_envio": 29.25,
       "api_order_id": "2000020517472728"
+    },
+    {
+      "id": "v_53b3360251",
+      "local": "canoas",
+      "item_id": "canoas_1798334670766_75",
+      "nome": "Aspirador De Pó E Água Electrolux 1400w 12 Litros 5,9 Raio De Ação Compacto Potente Função Sopro Protetor Térmico Awd01 Preto/azul 127v",
+      "imagem_ml": "https://http2.mlstatic.com/D_977365-MLA112063523985_052026-O.jpg",
+      "ml_item_id": "MLB8240692486",
+      "divisao": "ferramentas",
+      "unidades": 1,
+      "preco_compra": 151.0,
+      "preco_venda": 300.0,
+      "taxa": 102.35,
+      "estimado": false,
+      "vendido_em": 1798845789825,
+      "taxa_site": 33.0,
+      "taxa_envio": 69.35,
+      "api_order_id": "2000020539586534"
     }
   ],
   "ml_vendas_desde": 1797708035971,
@@ -3233,7 +3251,8 @@
     "2000020447916258",
     "2000020468696298",
     "2000020505669044",
-    "2000020517472728"
+    "2000020517472728",
+    "2000020539586534"
   ],
-  "atualizado_em": 1798658909826
+  "atualizado_em": 1798845789835
 }
